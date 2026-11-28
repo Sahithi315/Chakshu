@@ -213,6 +213,45 @@ Use the nurse or doctor search field to find a patient by name, MRN, phone numbe
 
 ### Is OCR present?
 
+The standalone A–Z handwriting pilot reads isolated English letters from PNG,
+JPEG, and PDF files. For scanned PDF pages, it renders the page and runs the
+character model. For pages with selectable English text, it removes non-letter
+characters while preserving whitespace. Output is lowercase. Raster input
+works best with dark, separated letters on a clean, light background. Connected
+handwriting and prescription transcription require a line-level recognizer.
+
+From the repository root:
+
+```powershell
+python tools/handwriting_ocr.py train "Chakshu_Handwriting_A-Z_Dataset (1).zip"
+python tools/handwriting_ocr.py extract "path/to/scan.pdf"
+```
+
+The trainer writes `model.pt` and `evaluation.json` under
+`output/handwriting_ocr/`. Validation and test each use one original crop per
+letter, with all variants of those crops excluded from training. The evaluation
+measures accuracy on held-out crops from the dataset's single writer.
+
+For NIST Handwriting Sample Forms, the structured page OCR reads the
+handwritten digit fields and the two alphabet fields. It aligns the page
+using printed borders, crops the fields, and returns their values as JSON.
+The free-text paragraph and personal-information fields are outside this
+model's field coverage.
+
+```powershell
+python tools/hsf_ocr.py train hsf_page.zip --references tmp/hsfsys2_2.zip
+python tools/hsf_ocr.py extract "path/to/handwriting-form.png"
+```
+
+The reference ZIP is the distribution file on NIST's
+[Public Domain OCR page](https://www.nist.gov/services-resources/software/public-domain-ocr).
+Training pairs the available reference prompts with their template IDs and
+uses the shared digit prompt for additional training pages. Evaluation
+holds out writers and reports character accuracy and exact-field accuracy
+against the prompts. Writers sometimes deviate from the prompts. The
+checkpoint and report are saved under `output/hsf_ocr/`. Extraction accepts
+PNG, JPEG, and PDF files. Install `opencv-python` if `cv2` is unavailable.
+
 Yes. OCR is implemented in `src/services/ocr_service.py`, with two report paths:
 
 - Text-based PDFs are extracted locally with `pdfplumber` and do not need Tesseract.

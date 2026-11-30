@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import GuidedIntake, { DictationButton } from './GuidedIntake';
 import {
   User, ClipboardList, Upload, Camera, CheckCircle2, Sparkles,
   ArrowRight, ShieldCheck, AlertCircle, RefreshCw, X, Plus, FileText,
@@ -59,6 +60,7 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
   const [medications, setMedications] = useState('');
   const [allergies, setAllergies] = useState('');
   const [intakeError, setIntakeError] = useState('');
+  const [guidedAnswers, setGuidedAnswers] = useState([]);
 
   // Step 3: Reports & Scan state
   const [activeUploadTab, setActiveUploadTab] = useState('camera'); // 'camera' | 'file'
@@ -430,7 +432,12 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
           visit_id: visit.visit_id,
           patient_id: patient.patient_id,
           reason_for_visit: reason,
-          symptoms_text: symptoms,
+          symptoms_text: [
+            symptoms,
+            ...guidedAnswers.filter(({ answer }) => answer).map(
+              ({ question, answer }) => `${question}\n${answer}`
+            ),
+          ].filter(Boolean).join('\n\n'),
           duration,
           severity,
           associated_symptoms: associated,
@@ -985,8 +992,12 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
                 placeholder="e.g. Chest heaviness while walking, or Diabetes routine check-up"
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
+                maxLength={600}
                 required
               />
+              <small>Your browser may use an online speech service.</small>
+              <DictationButton onTranscript={(text) => setReason((previous) =>
+                [previous.trim(), text.trim()].filter(Boolean).join(' ').slice(0, 600))} />
             </div>
 
             <div className="form-group">
@@ -999,6 +1010,9 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
                 onChange={(e) => setSymptoms(e.target.value)}
               />
             </div>
+
+            <GuidedIntake reason={reason} visitId={visit?.visit_id} token={patientToken}
+              entries={guidedAnswers} onAnswer={(entry) => setGuidedAnswers((previous) => [...previous, entry])} />
 
             <div className="responsive-two-column" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
               <div className="form-group">

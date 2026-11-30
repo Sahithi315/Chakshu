@@ -19,18 +19,22 @@ TOPICS = {
 
 
 def workflow_answer(topic):
+    return gemini_text(
+        "Rewrite these Chakshu navigation directions as a friendly, concise answer. "
+        "Keep the steps and labels accurate. Use plain text and only the information provided. "
+        + TOPICS[topic]
+    )
+
+
+def gemini_text(prompt, *, generation_config=None):
     settings = {**dotenv_values(ROOT / ".env"), **os.environ}
     key = settings.get("GEMINI_API_KEY")
     if not key:
         raise ValueError("Gemini is not configured")
     model = quote(settings.get("GEMINI_MODEL") or "gemini-3.5-flash-lite", safe="")
     payload = {
-        "contents": [{"parts": [{"text": (
-            "Rewrite these Chakshu navigation directions as a friendly, concise answer. "
-            "Keep the steps and labels accurate. Use plain text and only the information provided. "
-            + TOPICS[topic]
-        )}]}],
-        "generationConfig": {"maxOutputTokens": 256},
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": generation_config or {"maxOutputTokens": 256},
     }
     request = Request(
         f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",

@@ -49,6 +49,7 @@ from src.services.doctor_service import (
 )
 from src.services.prescription_safety_service import check_prescription_safety
 from src.services.workflow_chat import TOPICS, workflow_answer
+from src.services.intake_questions import MAX_ANSWER_LENGTH, MAX_FOLLOWUPS, QUESTIONS, next_question
 from src.services.auth_service import (
     authenticate_staff, create_staff_session, create_patient_session,
     get_staff_session, get_patient_session, revoke_staff_session
@@ -118,7 +119,6 @@ def require_patient(request, patient_id=None, visit_id=None):
     return identity, None
 
 
-async def staff_login(request):
 async def local_demo_password(request):
     if (
         os.environ.get("CHAKSHU_LOCAL_DEMO_AUTOFILL") != "1"
@@ -136,6 +136,7 @@ async def local_demo_password(request):
     return JSONResponse({"password": password}, headers={"Cache-Control": "no-store"})
 
 
+async def staff_login(request):
     body = await request.json()
     identity = authenticate_staff(body.get("username", ""), body.get("password", ""))
     if not identity:
@@ -343,6 +344,30 @@ async def register_patient_endpoint(request):
         "patient_token": patient_token,
         "patient_token_expires_at": patient_token_expires_at
     })
+
+
+async def intake_question_endpoint(request):
+    """Select a follow-up for the patient's current encounter."""
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    if not isinstance(body, dict) or not isinstance(body.get("visit_id"), str) or not body["visit_id"]:
+        return JSONResponse({"error": "An encounter is required."}, status_code=400)
+    _, error = await asyncio.to_thread(require_patient, request, visit_id=body["visit_id"])
+    if error:
+        return error
+    if body.get("consent") is not True:
+        return JSONResponse({"error": "Consent is required for guided questions."}, status_code=400)
+    reason = body.get("reason")
+    answers = body.get("answers", {})
+    if (not isinstance(reason, str) or not reason.strip() or len(reason) > MAX_ANSWER_LENGTH
+        or not isinstance(answers, dict) or len(answers) > MAX_FOLLOWUPS
+        or any(key not in QUESTIONS or not isinstance(value, str) or len(value) > MAX_ANSWER_LENGTH
+               for key, value in answers.items())):
+        return JSONResponse({"error": "Invalid guided intake answers."}, status_code=400)
+    result = await asyncio.to_thread(next_question, reason.strip(), answers)
+    return JSONResponse(result)
 
 
 async def save_intake_endpoint(request):
@@ -842,6 +867,7 @@ async def download_report_region_endpoint(request):
 routes = [
     Route("/api/health", health, methods=["GET"]),
     Route("/api/workflow-chat", workflow_chat, methods=["POST"]),
+    Route("/api/auth/staff/local-demo/{role}", local_demo_password),
     Route("/api/auth/staff/login", staff_login, methods=["POST"]),
     Route("/api/auth/staff/me", staff_me, methods=["GET"]),
     Route("/api/auth/staff/logout", staff_logout, methods=["POST"]),
@@ -854,6 +880,7 @@ routes = [
     Route("/api/patients/{patient_id}/records", get_patient_records_endpoint, methods=["GET"]),
     Route("/api/patients/{patient_id}", get_patient, methods=["GET"]),
     Route("/api/intake", save_intake_endpoint, methods=["POST"]),
+    Route("/api/intake/question", intake_question_endpoint, methods=["POST"]),
     Route("/api/vitals", save_vitals_endpoint, methods=["POST"]),
     Route("/api/reports/upload", upload_report_endpoint, methods=["POST"]),
     Route("/api/reports/{report_id}/file", download_report_endpoint, methods=["GET"]),
@@ -867,7 +894,6 @@ routes = [
 # Static frontend files mount if production build exists
 class SPAStaticFiles(StaticFiles):
     """Serve index.html for client-side routes while preserving asset 404s."""
-    Route("/api/auth/staff/local-demo/{role}", local_demo_password),
     async def get_response(self, path, scope):
         try:
             return await super().get_response(path, scope)

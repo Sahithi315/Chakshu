@@ -862,13 +862,14 @@ async def chat_message_endpoint(request):
     body = await request.json()
     session_id = body.get("session_id", "").strip()
     patient_text = body.get("message", "").strip()
+    language = body.get("language")
 
     if not session_id:
         return JSONResponse({"error": "session_id is required"}, status_code=400)
     if not patient_text:
         return JSONResponse({"error": "message is required"}, status_code=400)
 
-    result = handle_chat_message(session_id=session_id, patient_text=patient_text)
+    result = handle_chat_message(session_id=session_id, patient_text=patient_text, language=language)
     return JSONResponse(result)
 
 

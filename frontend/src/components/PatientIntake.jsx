@@ -68,10 +68,19 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
   const [guidedAnswers, setGuidedAnswers] = useState([]);
   const [intakeMode, setIntakeMode] = useState('chat'); // 'chat' | 'form'
   const [chatCompleted, setChatCompleted] = useState(false);
-  const [selectedLanguage, setSelectedLanguage] = useState('en'); // 'en' | 'hi' | 'kn'
+  const [selectedLanguage, setSelectedLanguage] = useState(() => {
+    try {
+      return localStorage.getItem('chakshu_patient_lang') || 'en';
+    } catch {
+      return 'en';
+    }
+  });
 
-  // Sync selectedLanguage -> dictationLanguage
+  // Sync selectedLanguage -> dictationLanguage & localStorage
   useEffect(() => {
+    try {
+      localStorage.setItem('chakshu_patient_lang', selectedLanguage);
+    } catch {}
     const map = { en: 'en-IN', hi: 'hi-IN', kn: 'kn-IN' };
     setDictationLanguage(map[selectedLanguage] || 'en-IN');
   }, [selectedLanguage]);

@@ -89,6 +89,20 @@ export default function ChatIntake({ visit, patientToken, language = 'en', onCom
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, isLoading, isSending]);
 
+  // Translate first question dynamically if patient switches language before responding
+  useEffect(() => {
+    if (sessionId && messages.length === 1 && messages[0].role === 'assistant') {
+      const firstQMap = {
+        en: 'In a few words, what is the main reason for your visit today?',
+        hi: 'कुछ शब्दों में बताएं, आज आपके अस्पताल आने का मुख्य कारण क्या है?',
+        kn: 'ಕೆಲವೇ ಪದಗಳಲ್ಲಿ ತಿಳಿಸಿ, ಇಂದು ನಿಮ್ಮ ಆಸ್ಪತ್ರೆ ಭೇಟಿಯ ಮುಖ್ಯ ಕಾರಣವೇನು?',
+      };
+      if (firstQMap[langKey]) {
+        setMessages([{ role: 'assistant', content: firstQMap[langKey], id: messages[0].id }]);
+      }
+    }
+  }, [langKey, sessionId]);
+
   const headers = {
     'Content-Type': 'application/json',
     'Authorization': `Bearer ${patientToken}`,
@@ -133,7 +147,7 @@ export default function ChatIntake({ visit, patientToken, language = 'en', onCom
       const res = await fetch('/api/chat/message', {
         method: 'POST',
         headers,
-        body: JSON.stringify({ session_id: sessionId, message: text }),
+        body: JSON.stringify({ session_id: sessionId, message: text, language: langKey }),
       });
       const data = await res.json();
 

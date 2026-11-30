@@ -509,7 +509,7 @@ def start_chat_session(visit_id: str, patient_id: str, known: dict, language: st
     }
 
 
-def handle_chat_message(session_id: str, patient_text: str) -> dict:
+def handle_chat_message(session_id: str, patient_text: str, language: str = None) -> dict:
     """
     Accept a patient answer, return the next question or done signal.
     """
@@ -525,8 +525,12 @@ def handle_chat_message(session_id: str, patient_text: str) -> dict:
         if session["message_count"] >= SESSION_RATE_LIMIT:
             return {"done": True, "message": "Session limit reached. Your information has been saved."}
 
-    language = session.get("language", "en")
-    lang_key = _get_lang_key(language)
+    if language:
+        lang_key = _get_lang_key(language)
+        _update_session(session_id, language=lang_key)
+    else:
+        language = session.get("language", "en")
+        lang_key = _get_lang_key(language)
 
     # Sanitize input
     patient_text = str(patient_text or "").strip()[:MAX_MSG_LENGTH]

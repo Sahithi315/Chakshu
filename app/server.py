@@ -389,19 +389,48 @@ async def intake_question_endpoint(request):
         body = None
     if not isinstance(body, dict) or not isinstance(body.get("visit_id"), str) or not body["visit_id"]:
         return JSONResponse({"error": "An encounter is required."}, status_code=400)
-    _, error = await asyncio.to_thread(require_patient, request, visit_id=body["visit_id"])
+    identity, error = await asyncio.to_thread(require_patient, request, visit_id=body["visit_id"])
     if error:
         return error
-    if body.get("consent") is not True:
-        return JSONResponse({"error": "Consent is required for guided questions."}, status_code=400)
-    reason = body.get("reason")
+    consent = bool(body.get("consent", False))
+    language = body.get("language", "en")
+    reason = body.get("reason", "")
     answers = body.get("answers", {})
     if (not isinstance(reason, str) or not reason.strip() or len(reason) > MAX_ANSWER_LENGTH
         or not isinstance(answers, dict) or len(answers) > MAX_FOLLOWUPS
         or any(key not in QUESTIONS or not isinstance(value, str) or len(value) > MAX_ANSWER_LENGTH
                for key, value in answers.items())):
         return JSONResponse({"error": "Invalid guided intake answers."}, status_code=400)
-    result = await asyncio.to_thread(next_question, reason.strip(), answers)
+    result = await asyncio.to_thread(
+        next_question,
+        reason.strip(),
+        answers,
+        language=language,
+        consent=consent,
+    )
+    # Bind chat session and reply to authenticated visit in audit log
+    try:
+        with get_db() as conn:
+            conn.execute(
+                """
+                INSERT INTO audit_logs (event_type, user_id, details)
+                VALUES (?, ?, ?)
+                """,
+                (
+                    "guided_intake_question",
+                    identity.get("patient_id", "patient"),
+                    json.dumps({
+                        "visit_id": body["visit_id"],
+                        "language": language,
+                        "consent": consent,
+                        "question_id": result.get("question_id"),
+                        "source": result.get("source"),
+                        "urgent": result.get("urgent", False),
+                    }),
+                ),
+            )
+    except Exception as log_err:
+        logger.debug("[IntakeQuestion] Audit logging failed: %s", log_err)
     return JSONResponse(result)
 
 

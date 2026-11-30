@@ -1065,10 +1065,16 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
               {reasonSummaryMessage && <p role="status">{reasonSummaryMessage}</p>}
             </div>
 
-            <details className="form-group">
-              <summary>Optional follow-up questions</summary>
-              <GuidedIntake reason={reason} visitId={visit?.visit_id} token={patientToken}
-                entries={guidedAnswers} onAnswer={(entry) => setGuidedAnswers((previous) => [...previous, entry])} />
+            <details className="form-group" open>
+              <summary>{dictationLanguage.startsWith('hi') ? 'वैकल्पिक अनुवर्ती प्रश्न (Follow-up questions)' : 'Optional follow-up questions'}</summary>
+              <GuidedIntake
+                reason={reason || symptoms}
+                visitId={visit?.visit_id}
+                token={patientToken}
+                language={dictationLanguage}
+                entries={guidedAnswers}
+                onAnswer={(entry) => setGuidedAnswers((previous) => [...previous, entry])}
+              />
             </details>
 
             <div className="responsive-two-column" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
@@ -1134,7 +1140,6 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
               <ArrowRight size={16} />
             </button>
           </form>
-          )}
         </div>
       )}
 

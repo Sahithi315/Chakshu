@@ -24,6 +24,7 @@ import pytesseract
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 LOCAL_TROCR_DIR = ROOT / "models" / "trocr_base_handwritten"
+LOCAL_TROCR_SMALL_DIR = ROOT / "models" / "trocr_small_handwritten"
 
 _trocr_processor = None
 _trocr_model = None
@@ -31,11 +32,20 @@ _trocr_load_attempted = False
 _win_ocr_available: Optional[bool] = None
 
 
+def _local_trocr_dir() -> Optional[Path]:
+    if os.environ.get("CAREVISION_DISABLE_TROCR", "").lower() in ("1", "true", "yes"):
+        return None
+    return next((
+        folder for folder in (LOCAL_TROCR_DIR, LOCAL_TROCR_SMALL_DIR)
+        if (folder / "config.json").is_file() and any(
+            (folder / name).is_file() for name in ("model.safetensors", "pytorch_model.bin")
+        )
+    ), None)
+
+
 def is_trocr_available() -> bool:
     """Return True if local TrOCR handwriting model weights are available on disk."""
-    if os.environ.get("CAREVISION_DISABLE_TROCR", "").lower() in ("1", "true", "yes"):
-        return False
-    return LOCAL_TROCR_DIR.is_dir() and (LOCAL_TROCR_DIR / "config.json").exists()
+    return _local_trocr_dir() is not None
 
 
 def _load_trocr():
@@ -43,15 +53,16 @@ def _load_trocr():
     global _trocr_processor, _trocr_model, _trocr_load_attempted
     if _trocr_load_attempted:
         return _trocr_processor, _trocr_model
-    _trocr_load_attempted = True
-    if not is_trocr_available():
+    model_dir = _local_trocr_dir()
+    if model_dir is None:
         return None, None
+    _trocr_load_attempted = True
     try:
         import torch
         from transformers import TrOCRProcessor, VisionEncoderDecoderModel
 
-        _trocr_processor = TrOCRProcessor.from_pretrained(str(LOCAL_TROCR_DIR), local_files_only=True)
-        _trocr_model = VisionEncoderDecoderModel.from_pretrained(str(LOCAL_TROCR_DIR), local_files_only=True)
+        _trocr_processor = TrOCRProcessor.from_pretrained(str(model_dir), local_files_only=True)
+        _trocr_model = VisionEncoderDecoderModel.from_pretrained(str(model_dir), local_files_only=True)
         _trocr_model.eval()
         # Keep CPU threading well-utilized without oversubscription
         torch.set_num_threads(min(8, max(2, os.cpu_count() or 4)))

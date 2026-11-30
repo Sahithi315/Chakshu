@@ -193,7 +193,7 @@ async def list_visits(request):
     needs_vitals = request.query_params.get("needs_vitals", "").lower() in {"1", "true", "yes"}
     if needs_vitals and identity["role"] != "nurse":
         return JSONResponse({"error": "The vitals queue is available to nursing staff only"}, status_code=403)
-    visits = get_active_visits(needs_vitals=needs_vitals)
+    visits = get_active_visits(needs_vitals=identity["role"] == "nurse")
     return JSONResponse(visits)
 
 
@@ -457,19 +457,19 @@ async def save_vitals_endpoint(request):
     if error:
         return error
 
-    record_vitals(
-        visit_id=visit_id,
-        patient_id=patient_id,
-        bp_systolic=body.get("bp_systolic"),
-        bp_diastolic=body.get("bp_diastolic"),
-        heart_rate=body.get("heart_rate"),
-        temperature=body.get("temperature"),
-        spo2=body.get("spo2"),
-        blood_sugar=body.get("blood_sugar"),
-        recorded_by=identity["staff_id"]
-    )
-
     with get_db() as conn:
+        record_vitals(
+            visit_id=visit_id,
+            patient_id=patient_id,
+            bp_systolic=body.get("bp_systolic"),
+            bp_diastolic=body.get("bp_diastolic"),
+            heart_rate=body.get("heart_rate"),
+            temperature=body.get("temperature"),
+            spo2=body.get("spo2"),
+            blood_sugar=body.get("blood_sugar"),
+            recorded_by=identity["staff_id"],
+            conn=conn,
+        )
         conn.execute(
             """
             INSERT INTO nurse_queue_completions (visit_id, patient_id, recorded_by)

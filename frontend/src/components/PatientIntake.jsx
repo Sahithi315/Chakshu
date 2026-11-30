@@ -52,6 +52,9 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
 
   // Step 2 Intake Form States
   const [reason, setReason] = useState('');
+  const [dictationLanguage, setDictationLanguage] = useState('en-IN');
+  const [summarizingReason, setSummarizingReason] = useState(false);
+  const [reasonSummaryMessage, setReasonSummaryMessage] = useState('');
   const [symptoms, setSymptoms] = useState('');
   const [duration, setDuration] = useState('');
   const [severity, setSeverity] = useState('');
@@ -415,8 +418,31 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
   };
 
   // 8. Submit Intake Questionnaire
+  async function summarizeReason() {
+    const description = symptoms.trim() || reason.trim();
+    setSummarizingReason(true);
+    setReasonSummaryMessage('');
+    try {
+      const response = await fetch('/api/intake/visit-reason', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${patientToken}` },
+        body: JSON.stringify({ visit_id: visit.visit_id, description, consent: true }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error);
+      setReason(data.reason);
+      if (!symptoms.trim()) setSymptoms(description);
+      setReasonSummaryMessage('Visit reason filled in. Review it before continuing.');
+    } catch (error) {
+      setReasonSummaryMessage(error.message || 'Could not summarize the description.');
+    } finally {
+      setSummarizingReason(false);
+    }
+  }
+
   const handleSaveIntake = async (e) => {
     e.preventDefault();
+    if (summarizingReason) return;
     if (isSubmitting) return;
     if (!reason.trim()) {
       setIntakeError('Enter the main reason for your visit.');
@@ -985,34 +1011,60 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
 
           <form onSubmit={handleSaveIntake}>
             <div className="form-group">
-              <label className="form-label">What is the main reason for your hospital visit today? *</label>
+              <label className="form-label" htmlFor="visit-description">Describe why you came to the hospital</label>
+              <textarea
+                id="visit-description"
+                className="form-textarea"
+                rows={3}
+                placeholder="Type or speak in your preferred language."
+                value={symptoms}
+                readOnly={summarizingReason}
+                onChange={(e) => setSymptoms(e.target.value)}
+              />
+              <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
+                <label htmlFor="dictation-language">Microphone language</label>
+                <select id="dictation-language" value={dictationLanguage}
+                  onChange={(event) => setDictationLanguage(event.target.value)}>
+                  <option value="en-IN" lang="en">English</option>
+                  <option value="hi-IN" lang="hi">हिन्दी</option>
+                  <option value="kn-IN" lang="kn">ಕನ್ನಡ</option>
+                  <option value="ta-IN" lang="ta">தமிழ்</option>
+                </select>
+                <DictationButton language={dictationLanguage} disabled={summarizingReason} onTranscript={(text) =>
+                  setSymptoms((previous) => [previous.trim(), text.trim()].filter(Boolean).join(' '))} />
+              </div>
+              <small>Your browser may use an online speech service. Review the text before continuing.</small>
+              <div style={{ marginTop: 8 }}>
+                <button type="button" className="btn-primary"
+                  disabled={summarizingReason || !(symptoms.trim() || reason.trim()) || !visit?.visit_id || !patientToken}
+                  onClick={summarizeReason}>
+                  {summarizingReason ? 'Creating summary?' : 'Fill in English visit reason'}
+                </button>
+              </div>
+              <small>This sends your description to Google Gemini to create the English summary.</small>
+            </div>
+
+            <div className="form-group">
+              <label className="form-label" htmlFor="visit-reason">Reason for your hospital visit (English) *</label>
               <input
+                id="visit-reason"
                 type="text"
                 className="form-input"
-                placeholder="e.g. Chest heaviness while walking, or Diabetes routine check-up"
+                placeholder="Use the summary button above or enter a short reason here."
                 value={reason}
+                readOnly={summarizingReason}
                 onChange={(e) => setReason(e.target.value)}
                 maxLength={600}
                 required
               />
-              <small>Your browser may use an online speech service.</small>
-              <DictationButton onTranscript={(text) => setReason((previous) =>
-                [previous.trim(), text.trim()].filter(Boolean).join(' ').slice(0, 600))} />
+              {reasonSummaryMessage && <p role="status">{reasonSummaryMessage}</p>}
             </div>
 
-            <div className="form-group">
-              <label className="form-label">Describe your current symptoms in detail</label>
-              <textarea
-                className="form-textarea"
-                rows={3}
-                placeholder="e.g. Chest heaviness while walking for 2 days. No vomiting. Mild sweating reported."
-                value={symptoms}
-                onChange={(e) => setSymptoms(e.target.value)}
-              />
-            </div>
-
-            <GuidedIntake reason={reason} visitId={visit?.visit_id} token={patientToken}
-              entries={guidedAnswers} onAnswer={(entry) => setGuidedAnswers((previous) => [...previous, entry])} />
+            <details className="form-group">
+              <summary>Optional follow-up questions</summary>
+              <GuidedIntake reason={reason} visitId={visit?.visit_id} token={patientToken}
+                entries={guidedAnswers} onAnswer={(entry) => setGuidedAnswers((previous) => [...previous, entry])} />
+            </details>
 
             <div className="responsive-two-column" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
               <div className="form-group">

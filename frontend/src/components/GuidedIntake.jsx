@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 
-export function DictationButton({ onTranscript, disabled }) {
+export function DictationButton({ onTranscript, disabled, language }) {
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   const recognition = useRef(null);
   const [listening, setListening] = useState(false);
@@ -21,7 +21,7 @@ export function DictationButton({ onTranscript, disabled }) {
     }
     const speech = new SpeechRecognition();
     recognition.current = speech;
-    speech.lang = document.documentElement.lang || 'en-IN';
+    speech.lang = language || document.documentElement.lang || 'en-IN';
     speech.onresult = (event) => onTranscript(event.results[0][0].transcript);
     speech.onerror = () => setError('Could not transcribe your speech. Try again or type your answer.');
     speech.onend = () => {
@@ -41,7 +41,7 @@ export function DictationButton({ onTranscript, disabled }) {
   if (!SpeechRecognition) return <small>Voice input is unavailable in this browser. You can type your answer.</small>;
   return <div>
     <button type="button" className="btn-secondary" disabled={disabled} onClick={startOrStop}>
-      {listening ? 'Stop listening' : 'Speak answer'}
+      {listening ? 'Stop listening' : 'Use microphone'}
     </button>
     {error && <p role="status">{error}</p>}
   </div>;

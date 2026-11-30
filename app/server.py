@@ -13,6 +13,7 @@ import logging
 import os
 import sys
 import urllib.parse
+from urllib.error import URLError
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
@@ -49,7 +50,10 @@ from src.services.doctor_service import (
 )
 from src.services.prescription_safety_service import check_prescription_safety
 from src.services.workflow_chat import TOPICS, workflow_answer
-from src.services.intake_questions import MAX_ANSWER_LENGTH, MAX_FOLLOWUPS, QUESTIONS, next_question
+from src.services.intake_questions import (
+    MAX_ANSWER_LENGTH, MAX_DESCRIPTION_LENGTH, MAX_FOLLOWUPS, QUESTIONS,
+    next_question, summarize_visit_reason,
+)
 from src.services.auth_service import (
     authenticate_staff, create_staff_session, create_patient_session,
     get_staff_session, get_patient_session, revoke_staff_session
@@ -344,6 +348,29 @@ async def register_patient_endpoint(request):
         "patient_token": patient_token,
         "patient_token_expires_at": patient_token_expires_at
     })
+
+
+async def visit_reason_endpoint(request):
+    """Suggest a short visit reason from a consenting patient's description."""
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    if not isinstance(body, dict) or not isinstance(body.get("visit_id"), str) or not body["visit_id"]:
+        return JSONResponse({"error": "An encounter is required."}, status_code=400)
+    _, error = await asyncio.to_thread(require_patient, request, visit_id=body["visit_id"])
+    if error:
+        return error
+    if body.get("consent") is not True:
+        return JSONResponse({"error": "Consent is required."}, status_code=400)
+    description = body.get("description")
+    if not isinstance(description, str) or not description.strip() or len(description) > MAX_DESCRIPTION_LENGTH:
+        return JSONResponse({"error": "Enter a description of up to 6,000 characters."}, status_code=400)
+    try:
+        reason = await asyncio.to_thread(summarize_visit_reason, description)
+    except (URLError, TimeoutError, ValueError):
+        return JSONResponse({"error": "Couldn't summarize the description. You can enter a reason yourself."}, status_code=503)
+    return JSONResponse({"reason": reason})
 
 
 async def intake_question_endpoint(request):
@@ -880,6 +907,7 @@ routes = [
     Route("/api/patients/{patient_id}/records", get_patient_records_endpoint, methods=["GET"]),
     Route("/api/patients/{patient_id}", get_patient, methods=["GET"]),
     Route("/api/intake", save_intake_endpoint, methods=["POST"]),
+    Route("/api/intake/visit-reason", visit_reason_endpoint, methods=["POST"]),
     Route("/api/intake/question", intake_question_endpoint, methods=["POST"]),
     Route("/api/vitals", save_vitals_endpoint, methods=["POST"]),
     Route("/api/reports/upload", upload_report_endpoint, methods=["POST"]),

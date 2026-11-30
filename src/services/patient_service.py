@@ -305,23 +305,13 @@ def create_visit(patient_id, allow_duplicate_today=False, db_path=None):
         return dict(visit_row)
 
 
-def get_active_visits(db_path=None, needs_vitals=False, replay_prefix=None):
+def get_active_visits(db_path=None, needs_vitals=False):
     """Retrieve visits, optionally limited to waiting patients without vitals."""
     with get_db(db_path) as conn:
-        queue_filter = """WHERE v.status != 'completed'"""
-        params = []
-        if replay_prefix:
-            from src.database.seed import SEED_PATIENTS
-
-            seed_ids = [patient["patient_id"] for patient in SEED_PATIENTS]
-            placeholders = ", ".join("?" for _ in seed_ids)
-            queue_filter += f"""
-              AND (v.visit_id LIKE ? OR (v.visit_id NOT LIKE 'NAMCS-%'
-                   AND v.patient_id NOT IN ({placeholders})))
-            """
-            params.extend([f"{replay_prefix}%", *seed_ids])
-        else:
-            queue_filter += " AND v.visit_id NOT LIKE 'NAMCS-%'"
+        queue_filter = """WHERE v.status != 'completed'
+          AND v.visit_id NOT LIKE 'NAMCS-%'
+          AND v.patient_id NOT LIKE 'NAMCS-%'
+        """
         if needs_vitals:
             queue_filter += """
               AND NOT EXISTS (
@@ -337,7 +327,6 @@ def get_active_visits(db_path=None, needs_vitals=False, replay_prefix=None):
             {queue_filter}
             ORDER BY v.created_at DESC, v.id DESC
             """,
-            params,
         ).fetchall()
         return [dict(r) for r in rows]
 

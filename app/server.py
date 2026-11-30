@@ -9,6 +9,7 @@ import asyncio
 from contextlib import asynccontextmanager
 from functools import lru_cache
 import json
+import logging
 import os
 import sys
 import urllib.parse
@@ -27,9 +28,8 @@ from starlette.exceptions import HTTPException
 
 from src.database.connection import get_db
 from src.database.schema import init_db
-from src.database.postgres import database_url
+from src.database.postgres import database_url, settings
 from src.services.namcs_archive import get_archive_profile, search_archive
-from src.services.namcs_queue import INTERVAL_SECONDS, NamcsReplay, logger, queue_source
 from src.services.patient_service import (
     register_or_get_patient, find_patient_by_phone, find_patient_by_id,
     create_visit, get_active_visits, get_visit_details, get_patient_history,
@@ -79,13 +79,7 @@ async def warm_clinical_services():
     await asyncio.to_thread(get_extractor)
 
 
-async def advance_namcs_hourly(replay):
-    while True:
-        await asyncio.sleep(INTERVAL_SECONDS)
-        try:
-            await asyncio.to_thread(replay.advance)
-        except Exception:
-            logger.exception("NAMCS batch failed; the same encounters will be retried next hour")
+logger = logging.getLogger("uvicorn.error")
 
 
 @asynccontextmanager
@@ -93,22 +87,7 @@ async def application_lifespan(app):
     if database_url():
         await asyncio.to_thread(init_db)
     await warm_clinical_services()
-    source = queue_source()
-    app.state.namcs_replay = None
-    if source == "live":
-        yield
-        return
-
-    replay = await asyncio.to_thread(NamcsReplay, source)
-    await asyncio.to_thread(replay.advance)
-    app.state.namcs_replay = replay
-    timer = asyncio.create_task(advance_namcs_hourly(replay))
-    try:
-        yield
-    finally:
-        timer.cancel()
-        await asyncio.gather(timer, return_exceptions=True)
-        app.state.namcs_replay = None
+    yield
 
 
 # ---------------- API HANDLERS ----------------
@@ -140,6 +119,23 @@ def require_patient(request, patient_id=None, visit_id=None):
 
 
 async def staff_login(request):
+async def local_demo_password(request):
+    if (
+        os.environ.get("CHAKSHU_LOCAL_DEMO_AUTOFILL") != "1"
+        or not request.client
+        or request.client.host not in {"127.0.0.1", "::1"}
+        or request.url.hostname not in {"localhost", "127.0.0.1", "::1"}
+        or request.headers.get("sec-fetch-site") != "same-origin"
+    ):
+        raise HTTPException(404)
+    role = request.path_params["role"]
+    config_key = {"doctor": "CHAKSHU_DOCTOR_PASSWORD", "nurse": "CHAKSHU_NURSE_PASSWORD"}.get(role)
+    password = settings().get(config_key) if config_key else None
+    if not password:
+        raise HTTPException(404)
+    return JSONResponse({"password": password}, headers={"Cache-Control": "no-store"})
+
+
     body = await request.json()
     identity = authenticate_staff(body.get("username", ""), body.get("password", ""))
     if not identity:
@@ -192,8 +188,7 @@ async def list_visits(request):
     needs_vitals = request.query_params.get("needs_vitals", "").lower() in {"1", "true", "yes"}
     if needs_vitals and identity["role"] != "nurse":
         return JSONResponse({"error": "The vitals queue is available to nursing staff only"}, status_code=403)
-    replay = getattr(request.app.state, "namcs_replay", None)
-    visits = get_active_visits(needs_vitals=needs_vitals, replay_prefix=replay.prefix if replay else None)
+    visits = get_active_visits(needs_vitals=needs_vitals)
     return JSONResponse(visits)
 
 
@@ -236,7 +231,7 @@ async def search_patients(request):
     archive_matches = await asyncio.to_thread(search_archive, q) if records_search and q else []
     with get_db() as conn:
         if not q:
-            rows = conn.execute("SELECT * FROM patients ORDER BY registered_at DESC LIMIT 25").fetchall()
+            rows = conn.execute("SELECT * FROM patients WHERE patient_id NOT LIKE 'NAMCS-%' ORDER BY registered_at DESC LIMIT 25").fetchall()
             return JSONResponse([dict(r) for r in rows])
 
         q_norm = normalize_patient_id(q)
@@ -246,11 +241,12 @@ async def search_patients(request):
         rows = conn.execute(
             """
             SELECT * FROM patients
-            WHERE phone LIKE ?
+            WHERE patient_id NOT LIKE 'NAMCS-%'
+              AND (phone LIKE ?
                OR phone LIKE ?
                OR LOWER(name) LIKE ?
                OR LOWER(patient_id) LIKE ?
-               OR LOWER(patient_id) LIKE ?
+               OR LOWER(patient_id) LIKE ?)
             ORDER BY registered_at DESC LIMIT 25
             """,
             (f"%{q}%", f"%{q_phone}%", f"%{q.lower()}%", f"%{q.lower()}%", f"%{q_norm.lower()}%")
@@ -259,7 +255,7 @@ async def search_patients(request):
         results = [dict(r) for r in rows]
         # If no direct matches, attempt fuzzy compact match on patient ID
         if not results and compact_q:
-            all_rows = conn.execute("SELECT * FROM patients ORDER BY registered_at DESC LIMIT 50").fetchall()
+            all_rows = conn.execute("SELECT * FROM patients WHERE patient_id NOT LIKE 'NAMCS-%' ORDER BY registered_at DESC LIMIT 50").fetchall()
             for r in all_rows:
                 db_compact = str(r["patient_id"] or "").replace("-", "").replace(" ", "").lower()
                 if compact_q in db_compact:
@@ -871,6 +867,7 @@ routes = [
 # Static frontend files mount if production build exists
 class SPAStaticFiles(StaticFiles):
     """Serve index.html for client-side routes while preserving asset 404s."""
+    Route("/api/auth/staff/local-demo/{role}", local_demo_password),
     async def get_response(self, path, scope):
         try:
             return await super().get_response(path, scope)

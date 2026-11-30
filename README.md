@@ -400,37 +400,11 @@ Tests cover:
 - **Deduplication**: SHA-256 hashing prevents storage of duplicate documents.
 - **Clinical Safety Boundary**: The summary, temporal reasoning, and prescription checks are review aids. They cannot independently diagnose, prescribe, or change medication.
 
-## NAMCS 2024 queue replay
+## NAMCS 2024 archive
 
-With `namcshc2024_stata.dta` in the project root, the existing staff dashboards
-start with four historical NAMCS encounters. The server releases the next four
-in public-use visit ID order every hour and logs the released IDs and next ID.
-Each queue shows up to four eligible visits in its existing order and refreshes
-once a minute. Restarting or reloading the backend starts again with visits 1-4.
-Prior replay records remain in SQLite and leave the active queue. The demo uses
-public-use visit IDs, ages, and recorded sex from the file. Set
-`NAMCS_QUEUE_SOURCE=live` to use the original queue source.
-
-To serve the replay from private Supabase Storage, configure the server
-environment or the git-ignored project-root `.env` file:
-
-```dotenv
-SUPABASE_URL=https://YOUR_PROJECT_REF.supabase.co
-SUPABASE_SECRET_KEY=
-NAMCS_QUEUE_SOURCE=supabase
-```
-
-Use a project secret key or legacy service-role key and keep it server-side.
-The existing frontend project URL is used when `SUPABASE_URL` is omitted.
-
-```powershell
-python tools/publish_namcs.py
-python run.py
-```
-
-The publisher archives and verifies the full Stata file. The server reads only
-the queue fields from that archive and tracks the replay position in memory.
-Set `NAMCS_QUEUE_SOURCE=local` to read the local file.
+Search for `NAMCS` or a survey visit ID in Patient Records. The staff queues
+contain live visits. NAMCS survey encounters are available through the Patient
+Records archive.
 
 ## Supabase Patient Records
 

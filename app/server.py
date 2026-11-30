@@ -841,7 +841,15 @@ async def chat_start_endpoint(request):
     except Exception:
         known = {}
 
-    result = start_chat_session(visit_id=visit_id, patient_id=patient_id, known=known)
+    language = "en"
+    try:
+        body = await request.json()
+        if isinstance(body, dict):
+            language = body.get("language", "en")
+    except Exception:
+        pass
+
+    result = start_chat_session(visit_id=visit_id, patient_id=patient_id, known=known, language=language)
     return JSONResponse(result)
 
 

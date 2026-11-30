@@ -3,7 +3,8 @@ import GuidedIntake, { DictationButton } from './GuidedIntake';
 import {
   User, ClipboardList, Upload, Camera, CheckCircle2, Sparkles,
   ArrowRight, ShieldCheck, AlertCircle, RefreshCw, X, Plus, FileText,
-  Image as ImageIcon, Copy, Check, UserPlus, History, KeyRound, Search
+  Image as ImageIcon, Copy, Check, UserPlus, History, KeyRound, Search,
+  MessageCircle
 } from 'lucide-react';
 import ChatIntake from './ChatIntake';
 
@@ -65,10 +66,15 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
   const [allergies, setAllergies] = useState('');
   const [intakeError, setIntakeError] = useState('');
   const [guidedAnswers, setGuidedAnswers] = useState([]);
-
-  // Chat intake state
   const [intakeMode, setIntakeMode] = useState('chat'); // 'chat' | 'form'
   const [chatCompleted, setChatCompleted] = useState(false);
+  const [selectedLanguage, setSelectedLanguage] = useState('en'); // 'en' | 'hi' | 'kn'
+
+  // Sync selectedLanguage -> dictationLanguage
+  useEffect(() => {
+    const map = { en: 'en-IN', hi: 'hi-IN', kn: 'kn-IN' };
+    setDictationLanguage(map[selectedLanguage] || 'en-IN');
+  }, [selectedLanguage]);
 
   // Step 3: Reports & Scan state
   const [activeUploadTab, setActiveUploadTab] = useState('camera'); // 'camera' | 'file'
@@ -497,6 +503,70 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
 
   return (
     <div className="patient-intake-flow" style={{ maxWidth: '840px', margin: '0 auto' }}>
+      {/* Top Patient Dashboard Header with Top-Right Language Switcher */}
+      <div style={{
+        display: 'flex',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        background: '#ffffff',
+        border: '1.5px solid #e2e8f0',
+        borderRadius: '16px',
+        padding: '12px 20px',
+        marginBottom: '20px',
+        boxShadow: '0 2px 8px rgba(0,0,0,0.03)'
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+          <div style={{
+            width: '38px', height: '38px', borderRadius: '10px',
+            background: '#eff6ff', display: 'flex', alignItems: 'center',
+            justifyContent: 'center', color: '#2563eb'
+          }}>
+            <MessageCircle size={20} />
+          </div>
+          <div>
+            <div style={{ fontWeight: 800, fontSize: '1rem', color: '#0f172a' }}>
+              {selectedLanguage === 'hi' ? 'मरीज सेवा एवं चेक-इन' :
+               selectedLanguage === 'kn' ? 'ರೋಗಿ ಸೇವೆ ಮತ್ತು ಚೆಕ್-ಇನ್' :
+               'Patient OPD Check-In'}
+            </div>
+            <div style={{ fontSize: '0.78rem', color: '#64748b' }}>
+              {selectedLanguage === 'hi' ? 'स्मार्ट क्लिनिकल चैटबॉट और रिपोर्ट विश्लेषण' :
+               selectedLanguage === 'kn' ? 'ಸ್ಮಾರ್ಟ್ ಕ್ಲಿನಿಕಲ್ ಚಾಟ್‌ಬಾಟ್ ಮತ್ತು ವರದಿ ವಿಶ್ಲೇಷಣೆ' :
+               'Smart Clinical Chatbot & Report Analysis'}
+            </div>
+          </div>
+        </div>
+
+        {/* Top-Right Language Selector (English / Hindi / Kannada) */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <span style={{ fontSize: '0.82rem', fontWeight: 700, color: '#334155' }}>
+            🌐 Language:
+          </span>
+          <select
+            id="top-patient-language-selector"
+            value={selectedLanguage}
+            onChange={(e) => setSelectedLanguage(e.target.value)}
+            title="Choose language for patient dashboard and chatbot"
+            style={{
+              padding: '6px 14px',
+              borderRadius: '10px',
+              border: '1.5px solid #2563eb',
+              background: '#eff6ff',
+              color: '#1d4ed8',
+              fontWeight: 700,
+              fontSize: '0.88rem',
+              cursor: 'pointer',
+              outline: 'none',
+              boxShadow: '0 1px 4px rgba(37,99,235,0.15)'
+            }}
+          >
+            <option value="en">English</option>
+            <option value="hi">हिन्दी (Hindi)</option>
+            <option value="kn">ಕನ್ನಡ (Kannada)</option>
+          </select>
+        </div>
+      </div>
+
       {/* Step Pills */}
       <div className="patient-step-pills" style={{ display: 'flex', justifyContent: 'center', gap: '8px', marginBottom: '24px' }}>
         {[
@@ -984,9 +1054,25 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
       {/* STEP 2: INTAKE QUESTIONS */}
       {step === 2 && (
         <div className="card">
-          <div className="card-title">
+          <div className="card-title" style={{ position: 'relative' }}>
             <ClipboardList size={20} style={{ color: '#2563eb' }} />
             <span>Step 2: Clinical Intake Questionnaire</span>
+            {/* Language selector — top-right of card header */}
+            <select
+              value={selectedLanguage}
+              onChange={e => setSelectedLanguage(e.target.value)}
+              title="Select language for chatbot questions"
+              style={{
+                position: 'absolute', right: 0, top: '50%', transform: 'translateY(-50%)',
+                fontSize: '0.82rem', padding: '4px 8px', borderRadius: 8,
+                border: '1.5px solid #bfdbfe', background: '#eff6ff', color: '#1d4ed8',
+                cursor: 'pointer', fontWeight: 600
+              }}
+            >
+              <option value="en">English</option>
+              <option value="hi">हिन्दी</option>
+              <option value="kn">ಕನ್ನಡ</option>
+            </select>
           </div>
           <div className="card-subtitle">
             Token Issued: <strong style={{ color: '#2563eb' }}>{visit?.token_number}</strong> · Patient: <strong>{patient?.name}</strong> (MRN: <strong style={{ color: '#2563eb' }}>{patient?.patient_id}</strong>)
@@ -1014,7 +1100,80 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
             </div>
           )}
 
-          <form onSubmit={handleSaveIntake}>
+          {/* ── CHATBOT MODE (default) ── */}
+          {intakeMode === 'chat' && !chatCompleted && (
+            <ChatIntake
+              visit={visit}
+              patientToken={patientToken}
+              language={selectedLanguage}
+              onComplete={(structuredIntake) => {
+                if (structuredIntake) {
+                  if (structuredIntake.chief_complaint) setReason(structuredIntake.chief_complaint);
+                  if (structuredIntake.duration) setDuration(structuredIntake.duration);
+                  if (structuredIntake.severity && structuredIntake.severity !== 'unspecified') setSeverity(structuredIntake.severity);
+                  if (structuredIntake.associated_symptoms) setAssociated(structuredIntake.associated_symptoms);
+                  if (structuredIntake.allergies) setAllergies(structuredIntake.allergies);
+                }
+                setChatCompleted(true);
+              }}
+              onFallback={() => setIntakeMode('form')}
+            />
+          )}
+
+          {/* After chatbot completes — show success + navigation */}
+          {intakeMode === 'chat' && chatCompleted && (
+            <div>
+              <div style={{
+                background: '#f0fdf4', border: '1.5px solid #86efac',
+                borderRadius: 14, padding: '14px 18px', color: '#166534',
+                display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14
+              }}>
+                <CheckCircle2 size={18} color="#16a34a" />
+                <span>
+                  <strong>
+                    {selectedLanguage === 'hi' ? 'आपकी जानकारी सहेज ली गई है।' :
+                     selectedLanguage === 'kn' ? 'ನಿಮ್ಮ ಮಾಹಿತಿ ಉಳಿಸಲಾಗಿದೆ.' :
+                     'Your responses have been saved.'}
+                  </strong>{' '}
+                  {selectedLanguage === 'hi' ? 'रिपोर्ट अपलोड करने के लिए अगला क्लिक करें।' :
+                   selectedLanguage === 'kn' ? 'ವರದಿ ಅಪ್‌ಲೋಡ್ ಮಾಡಲು ಮುಂದೆ ಕ್ಲಿಕ್ ಮಾಡಿ.' :
+                   'Click Next to upload your reports.'}
+                </span>
+              </div>
+              <div style={{ display: 'flex', gap: 12, justifyContent: 'flex-end' }}>
+                <button type="button" className="btn-secondary" onClick={() => setIntakeMode('form')}>
+                  {selectedLanguage === 'hi' ? 'उत्तर देखें / संपादित करें' :
+                   selectedLanguage === 'kn' ? 'ಉತ್ತರ ನೋಡಿ / ಸಂಪಾದಿಸಿ' :
+                   'Review / Edit Answers'}
+                </button>
+                <button type="button" className="btn-primary" onClick={() => setStep(3)}>
+                  {selectedLanguage === 'hi' ? 'अगला: रिपोर्ट अपलोड करें' :
+                   selectedLanguage === 'kn' ? 'ಮುಂದೆ: ವರದಿ ಅಪ್‌ಲೋಡ್' :
+                   'Next: Upload Reports'} <ArrowRight size={16} />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* ── FORM MODE — fallback or user switches ── */}
+          {intakeMode === 'form' && (
+            <form onSubmit={handleSaveIntake}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                <span style={{ fontSize: '0.88rem', color: '#64748b' }}>Standard Intake Form</span>
+                <button
+                  type="button"
+                  onClick={() => setIntakeMode('chat')}
+                  style={{
+                    display: 'flex', alignItems: 'center', gap: 6,
+                    background: '#eff6ff', border: '1px solid #bfdbfe',
+                    color: '#2563eb', borderRadius: 8, padding: '4px 10px',
+                    fontSize: '0.82rem', fontWeight: 600, cursor: 'pointer'
+                  }}
+                >
+                  <MessageCircle size={14} />
+                  <span>Switch to Chatbot</span>
+                </button>
+              </div>
             <div className="form-group">
               <label className="form-label" htmlFor="visit-description">Describe why you came to the hospital</label>
               <textarea
@@ -1066,12 +1225,16 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
             </div>
 
             <details className="form-group" open>
-              <summary>{dictationLanguage.startsWith('hi') ? 'वैकल्पिक अनुवर्ती प्रश्न (Follow-up questions)' : 'Optional follow-up questions'}</summary>
+              <summary>
+                {selectedLanguage === 'hi' ? 'वैकल्पिक अनुवर्ती प्रश्न (Follow-up questions)' :
+                 selectedLanguage === 'kn' ? 'ಐಚ್ಛಿಕ ಅನುಸರಣಾ ಪ್ರಶ್ನೆಗಳು (Follow-up questions)' :
+                 'Optional follow-up questions'}
+              </summary>
               <GuidedIntake
                 reason={reason || symptoms}
                 visitId={visit?.visit_id}
                 token={patientToken}
-                language={dictationLanguage}
+                language={selectedLanguage}
                 entries={guidedAnswers}
                 onAnswer={(entry) => setGuidedAnswers((previous) => [...previous, entry])}
               />
@@ -1140,6 +1303,7 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
               <ArrowRight size={16} />
             </button>
           </form>
+          )}
         </div>
       )}
 

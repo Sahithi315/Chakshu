@@ -11,7 +11,6 @@ logger = logging.getLogger(__name__)
 
 MAX_FOLLOWUPS = 3
 MAX_ANSWER_LENGTH = 600
-
 QUESTIONS = {
     "pattern": "Does it come and go, or is it there all the time?",
     "location": "Where do you feel it most? Does it spread anywhere else?",
@@ -171,7 +170,6 @@ def next_question(reason, answers, language="en", consent=False, allowed_provide
             "properties": {"question_id": {"type": "string", "enum": list(options)}},
         },
     }
-
     try:
         raw_res = gemini_text(prompt, generation_config=config)
         result = json.loads(raw_res)

@@ -6,13 +6,13 @@ import SummaryCard from './SummaryCard';
 const orderedActiveQueue = queue => [...queue]
   .filter(visit => String(visit.status || '').toLowerCase() !== 'completed')
   .sort((left, right) => {
-    const timeOrder = String(left.created_at || '').localeCompare(String(right.created_at || ''));
+    // Sort newest visits first so newly registered patients are immediately visible
+    const timeOrder = String(right.created_at || '').localeCompare(String(left.created_at || ''));
     if (timeOrder !== 0) return timeOrder;
     const leftToken = Number(String(left.token_number || '').replace(/\D/g, '')) || Number.MAX_SAFE_INTEGER;
     const rightToken = Number(String(right.token_number || '').replace(/\D/g, '')) || Number.MAX_SAFE_INTEGER;
-    return leftToken - rightToken;
-  })
-  .slice(0, 4);
+    return rightToken - leftToken;
+  });
 
 export default function DoctorDashboard({ onOpenPatientRecords, apiFetch = fetch }) {
   const [visits, setVisits] = useState([]);
@@ -339,7 +339,7 @@ export default function DoctorDashboard({ onOpenPatientRecords, apiFetch = fetch
 
   useEffect(() => {
     fetchVisits();
-    const timer = window.setInterval(fetchVisits, 60_000);
+    const timer = window.setInterval(fetchVisits, 5_000);
     return () => window.clearInterval(timer);
   }, []);
 
@@ -573,8 +573,28 @@ export default function DoctorDashboard({ onOpenPatientRecords, apiFetch = fetch
 
       {/* ORDERED OPD CONSULTATION QUEUE */}
       <div className="doctor-queue-panel">
-        <div className="doctor-queue-heading">
-          <div><Clock size={16} /><strong>Consultation queue</strong></div>
+        <div className="doctor-queue-heading" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Clock size={16} />
+            <strong>Consultation queue</strong>
+            <button
+              type="button"
+              onClick={fetchVisits}
+              title="Refresh consultation queue"
+              style={{
+                background: 'none',
+                border: 'none',
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                padding: '2px 6px',
+                borderRadius: 4,
+                color: '#2563eb',
+              }}
+            >
+              <RotateCcw size={14} />
+            </button>
+          </div>
           <span>{visits.length} {visits.length === 1 ? 'patient' : 'patients'} waiting</span>
         </div>
         <div className="queue-chips">

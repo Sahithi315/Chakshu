@@ -57,7 +57,6 @@ export default function GuidedIntake({ reason, visitId, token, entries, onAnswer
   const request = useRef(null);
 
   const isHi = Boolean(language && language.toLowerCase().startsWith('hi'));
-
   useEffect(() => () => request.current?.abort(), []);
 
   async function next(answers) {

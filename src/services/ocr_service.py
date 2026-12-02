@@ -89,6 +89,10 @@ FREQUENCY_PATTERNS = [
     (r"\b(?:twice\s+daily|two\s+times\s+daily|2\s+times\s+daily)\b", "Twice daily"),
     (r"\b(?:thrice\s+daily|three\s+times\s+a\s+day|3\s+times\s+daily)\b", "Thrice daily"),
     (r"\b(?:once\s+daily|once\s+a\s+day|1\s+time\s+daily)\b", "Once daily"),
+    (r"\b(?:one|1|[Il])\s+time\s+(?:per|a)\s+day\b", "Once daily"),
+    (r"\b(?:two|2)\s+times\s+(?:per|a)\s+day\b", "Twice daily"),
+    (r"\b(?:three|3)\s+times\s+(?:per|a)\s+day\b", "Thrice daily"),
+    (r"\b(?:four|4)\s+times\s+(?:per|a)\s+day\b", "Four times daily"),
     # Standard Latin abbreviations (preserve abbreviation code while providing human-readable description)
     (r"\b(?:b\.?i\.?d\.?|b\.?d\.?)\b", "Twice daily (BD)"),
     (r"\b(?:t\.?i\.?d\.?|t\.?d\.?s\.?)\b", "Thrice daily (TDS)"),
@@ -187,7 +191,7 @@ EXPLICIT_DIAGNOSIS_TERMS = [
 ]
 
 DURATION_PATTERN = re.compile(
-    r"\b(?:for\s+|x\s*)?(\d+|&)\s*(days?|weeks?|months?|d|wks?|mths?)\b|\b(?:sos|continue|till\s+next\s+review)\b",
+    r"\b(?:for\s+|x\s*)?(\d+|&)\s*(days?|weeks?|months?|d|wks?|mths?)\b|\b(?:continue\s+(?:until|till)\s+next\s+review|(?:until|till)\s+next\s+review|continue|sos)\b",
     re.IGNORECASE
 )
 
@@ -878,7 +882,7 @@ def extract_medications_from_text(
 
         # 3. Extract frequency (check clean_line first, then continuation_lines, then prev_lines)
         frequency = "Not specified"
-        for f_cand in [clean_line, continuation_text] + prev_lines:
+        for f_cand in [clean_line, continuation_text] + ([] if is_handwritten else prev_lines):
             if not f_cand:
                 continue
             for pat, repl in FREQUENCY_PATTERNS:
@@ -904,7 +908,7 @@ def extract_medications_from_text(
 
         # 5. Extract duration (check clean_line first, then continuation lines, then prev_lines)
         duration = "Not specified"
-        for dur_src in [clean_line, continuation_text] + prev_lines:
+        for dur_src in [clean_line, continuation_text] + ([] if is_handwritten else prev_lines):
             if not dur_src:
                 continue
             dur_m = DURATION_PATTERN.search(dur_src)
@@ -1813,6 +1817,77 @@ def _is_advice_block(block: Dict[str, Any], block_idx: int, total_blocks: int, m
     return False
 
 
+_RX_SLOT = r"(?:1\s*/\s*2|0\.5|[0-2])"
+_RX_SCHEDULE = re.compile(
+    rf"(?<![\w./-])({_RX_SLOT})\s*[-\u2013\u2014]\s*({_RX_SLOT})\s*[-\u2013\u2014]\s*({_RX_SLOT})(?![\w./-])"
+)
+_RX_EXPLICIT_DURATION = re.compile(
+    r"(?<![\w./-])([1-9]\d{0,2})\s*(days?|d|weeks?|wks?|months?|mths?)\b(?!\s+ago\b)",
+    re.IGNORECASE,
+)
+
+
+def _read_rx_regimen(text):
+    """Extract explicit frequency and course length from a single OCR line."""
+    frequencies = {}
+    # OCR sometimes drops one dash or reads zero/one as O/I in an isolated slot line.
+    slot_line = re.fullmatch(r"\s*([01OIl])\s*-\s*([01OIl])\s*-?\s*([01OIl])\s*[.]?\s*", text)
+    if slot_line:
+        text = "-".join(slot_line.groups()).translate(str.maketrans("OIl", "011"))
+    for match in _RX_SCHEDULE.finditer(text):
+        slots = ["1/2" if re.sub(r"\s+", "", slot) in {"0.5", "1/2"} else slot for slot in match.groups()]
+        count = sum(slot != "0" for slot in slots)
+        if count:
+            label = ("Once daily", "Twice daily", "Thrice daily")[count - 1]
+            frequencies["-".join(slots)] = label + " (" + "-".join(slots) + ")"
+    if not frequencies:
+        for pattern, label in FREQUENCY_PATTERNS:
+            if label == "Thrice daily (1-1-1)":
+                break
+            for match in re.finditer(pattern, text, re.IGNORECASE):
+                value = label or match.group().capitalize()
+                frequencies[value.lower()] = value
+    durations = {}
+    for match in _RX_EXPLICIT_DURATION.finditer(text):
+        number, unit = match.groups()
+        unit = {"d": "day", "w": "week", "m": "month"}[unit[0].lower()]
+        value = f"{number} {unit if number == '1' else unit + 's'}"
+        durations[value] = value
+    open_course = re.search(r"\b(?:continue\s+(?:until|till)\s+next\s+review|(?:until|till)\s+next\s+review|continue)\b", text, re.I)
+    if open_course:
+        value = "Continue until next review" if "review" in open_course.group().lower() else "Continue"
+        durations[value] = value
+    return frequencies, durations
+
+
+def _freeform_regimen(lines):
+    accepted = ({}, {})
+    for line in lines:
+        primary = line.get("text", "")
+        confidence = float(line.get("confidence") or 0)
+        candidates = [_read_rx_regimen(line.get(key, "") or "") for key in ("trocr_text", "tesseract_text")]
+        for index, primary_values in enumerate(_read_rx_regimen(primary)):
+            first, second = (candidate[index] for candidate in candidates)
+            alternatives = first | second
+            values = primary_values | alternatives
+            if len(values) != 1:
+                if len(values) > 1:
+                    accepted[index]["conflict"] = ("Not specified", 0.0)
+                continue
+            key, value = next(iter(values.items()))
+            explicit_phrase = (
+                re.match(r"^(?:for|x)\s+[1-9]\d*\s+(?:days?|weeks?|months?)\b", primary, re.I)
+                if index == 1 else
+                re.match(r"^(?:one|[1Il]|two|2|three|3|four|4)\s+times?\s+(?:per|a)\s+day\b", primary, re.I)
+            )
+            short_code = index == 0 and bool(re.fullmatch(r"\s*(?:BD|BID|TDS|TID|QID|HS)\s*[.]?\s*", primary, re.I))
+            minimum = 55 if explicit_phrase or short_code else 65
+            if (key in first and key in second) or (key in primary_values and confidence >= minimum):
+                previous = accepted[index].get(key, ("", 0.0))
+                accepted[index][key] = (value, max(previous[1], confidence))
+    return tuple(next(iter(field.values())) if len(field) == 1 else ("Not specified", 0.0) for field in accepted)
+
+
 def _parse_freeform_medicine_block(
     block: Dict[str, Any],
     entry_num: int,
@@ -1877,23 +1952,7 @@ def _parse_freeform_medicine_block(
     cleaned_variants_for_freq = " | ".join(
         _strip_leading_marker(t) for t in ([main_txt] + block.get("sub_texts", []) + block.get("all_alt_texts", [])) if t
     )
-    frequency = "Not specified"
-    for pat, repl in FREQUENCY_PATTERNS:
-        fm = re.search(pat, cleaned_variants_for_freq, re.IGNORECASE)
-        if fm:
-            frequency = repl if repl else fm.group(0).capitalize()
-            break
-    # Conservative handwritten 1-1-1 OCR variant check (e.g. "I-1-1", "1-1-4", "I-1-4", "I-p-4", "t-t-4" on a subline)
-    if frequency == "Not specified" and sub_txt:
-        sub_all = " ".join(block.get("sub_texts", []) + [t for t in block.get("all_alt_texts", []) if t != main_txt])
-        if re.search(r"(?:^|[\s\\])(?:[1Ilt|]\s*[-–—]\s*[1Iltp|]\s*[-–—]\s*[1Ilt4|])", sub_all):
-            frequency = "Thrice daily (1-1-1 – verify)"
-        elif re.search(r"(?:^|[\s\\])(?:[0oO]\s*[-–—]\s*[0oO]\s*[-–—]\s*[1Ilt|])", sub_all):
-            frequency = "Once daily night (0-0-1 – verify)"
-        elif re.search(r"(?:^|[\s\\])(?:[1Ilt|]\s*[-–—]\s*[0oO]\s*[-–—]\s*[1Ilt|])", sub_all):
-            frequency = "Twice daily (1-0-1 – verify)"
-        elif re.search(r"(?:^|[\s\\])(?:[1Ilt|]\s*[-–—]\s*[0oO]\s*[-–—]\s*[0oO])", sub_all):
-            frequency = "Once daily morning (1-0-0 – verify)"
+    (frequency, frequency_conf), (duration, duration_conf) = _freeform_regimen(block.get("lines", []))
 
     # 5. Timing (ONLY when clearly supported; avoid matching random 2-letter OCR fragments in medicine names)
     timing = "Not specified"
@@ -1917,15 +1976,7 @@ def _parse_freeform_medicine_block(
                     timing = "Before food (verify)"
                     break
 
-    # 6. Duration & Quantity (ONLY when supported by explicit numbers)
-    duration = "Not specified"
-    dur_m = DURATION_PATTERN.search(all_variants_txt)
-    if dur_m and dur_m.group(1) and dur_m.group(2):
-        num = "5" if dur_m.group(1) == "&" else dur_m.group(1)
-        u_str = dur_m.group(2).lower()
-        u_norm = "days" if u_str.startswith("d") else "weeks" if u_str.startswith("w") else "months" if u_str.startswith("m") else u_str
-        duration = f"{num} {u_norm}"
-
+    # Quantity is independent of the prescribed course length.
     quantity = "Not specified"
     qty_m = re.search(r"\((\d{1,2})\)|\bx\s*(\d{1,2})\b|\b(\d{1,2})\s*(?:tabs?|tablets?|caps?|bottles?|tubes?|sachets?)\b", all_variants_txt, re.IGNORECASE)
     if qty_m:
@@ -2031,14 +2082,14 @@ def _parse_freeform_medicine_block(
         "medicine_type": round(conf, 1) if medicine_type != "Not specified" else 0.0,
         "strength": round(sub_conf, 1) if strength != "Not specified" else 0.0,
         "dosage": round(sub_conf, 1) if dosage != "Not specified" else 0.0,
-        "frequency": round(sub_conf, 1) if frequency != "Not specified" else 0.0,
+        "frequency": round(frequency_conf, 1),
         "timing": round(sub_conf, 1) if timing != "Not specified" else 0.0,
-        "duration": round(sub_conf, 1) if duration != "Not specified" else 0.0,
+        "duration": round(duration_conf, 1),
         "route": round(conf, 1) if route != "Not specified" else 0.0,
     }
 
     conf_level = "unclear" if (med_name.startswith("Unclear") or conf < 45.0) else ("low" if conf < 60.0 else "medium")
-    review_status = "cancelled_by_prescriber" if is_cancelled else ("review_needed" if is_uncertain else "auto_extracted")
+    review_status = "cancelled_by_prescriber" if is_cancelled else ("review_needed" if is_uncertain or frequency_conf or duration_conf else "auto_extracted")
     source_region = {
         "x": norm_bbox[0],
         "y": norm_bbox[1],
@@ -2192,6 +2243,36 @@ def extract_freeform_handwritten_prescription(
 
     # 3. Group Rx zone lines into distinct blocks (medicines vs instructions)
     rx_blocks = _group_rx_lines_into_blocks(rx_lines, rx_divs, col_w=rx_col_w)
+
+    # Indented directions can be segmented into their own block. Keep an
+    # explicit regimen immediately below its medicine in the same crop.
+    merged_blocks = []
+    for block in rx_blocks:
+        text = block["main_text"]
+        first_line = block["lines"][0]
+        fields = _read_rx_regimen(text)
+        starts_with_directions = re.match(
+            r"^(?:for\s+|(?:one|[1Il]|two|2|three|3|four|4)\s+times?\s+(?:per|a)\s+day\b)",
+            text, re.IGNORECASE,
+        )
+        previous = merged_blocks[-1] if merged_blocks else None
+        if previous and starts_with_directions and any(fields) and first_line.get("confidence", 0) >= 55:
+            anchor = previous["lines"][0]
+            gap = block["abs_y0"] - previous["abs_y1"]
+            line_height = anchor["abs_y1"] - anchor["abs_y0"]
+            if (0 <= gap <= 2 * line_height and not _is_header_or_footer_boilerplate(previous["main_text"])
+                    and not any(_read_rx_regimen(previous["main_text"]))):
+                previous["lines"].extend(block["lines"])
+                previous["sub_texts"].extend([text, *block["sub_texts"]])
+                previous["all_alt_texts"].extend(block["all_alt_texts"])
+                previous["full_text"] += " | " + block["full_text"]
+                for axis in ("x", "y"):
+                    previous[f"abs_{axis}0"] = min(previous[f"abs_{axis}0"], block[f"abs_{axis}0"])
+                    previous[f"abs_{axis}1"] = max(previous[f"abs_{axis}1"], block[f"abs_{axis}1"])
+                previous["has_sublines"] = True
+                continue
+        merged_blocks.append(block)
+    rx_blocks = merged_blocks
 
     # Filter out header/footer boilerplate blocks that strayed into rx_zone
     filtered_rx_blocks = [
@@ -2725,6 +2806,176 @@ def extract_tabular_prescription(
     }
 
 
+_REGIMEN_FIELDS = ("frequency", "duration")
+
+
+def _missing_regimen_value(value):
+    return value in (None, "", "Not specified")
+
+
+def _merge_handwritten_regimens(medications, handwriting_rows):
+    """Fill missing regimen fields only for an unambiguous medicine match."""
+    def medicine_key(row):
+        name = str(row.get("medicine_name") or "").lower()
+        return "" if name.startswith("unclear") else re.sub(r"[^a-z0-9]", "", name)
+
+    original_keys = [medicine_key(row) for row in medications]
+    handwriting_keys = [medicine_key(row) for row in handwriting_rows]
+    for row, key in zip(medications, original_keys):
+        if not key or original_keys.count(key) != 1 or handwriting_keys.count(key) != 1:
+            continue
+        candidate = handwriting_rows[handwriting_keys.index(key)]
+        if row.get("is_cancelled") or candidate.get("is_cancelled"):
+            continue
+        if any(
+            not _missing_regimen_value(row.get(field))
+            and not _missing_regimen_value(candidate.get(field))
+            and str(row[field]).strip().casefold() != str(candidate[field]).strip().casefold()
+            for field in ("strength", *_REGIMEN_FIELDS)
+        ):
+            continue
+        additions = {
+            field: candidate[field] for field in _REGIMEN_FIELDS
+            if _missing_regimen_value(row.get(field)) and not _missing_regimen_value(candidate.get(field))
+        }
+        if not additions:
+            continue
+        row.update(additions)
+        row["review_status"] = "review_needed"
+        row["verification_status"] = "unverified"
+        row["is_uncertain"] = True
+        if candidate.get("source_region"):
+            row["source_region"] = candidate["source_region"]
+        confidences = row.setdefault("field_confidences", {})
+        for field in additions:
+            confidences[field] = (candidate.get("field_confidences") or {}).get(field, 0.0)
+
+
+def _read_cropped_schedule(ink):
+    """Read a short numeric schedule from its ink box using independent crop sizes."""
+    ys, xs = np.where(ink > 0)
+    if not len(xs):
+        return None
+    tight = 255 - ink[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+    readings = []
+    for scale in (1, 2):
+        image = cv2.resize(tight, None, fx=scale, fy=scale, interpolation=cv2.INTER_NEAREST)
+        image = cv2.copyMakeBorder(image, 20, 20, 20, 20, cv2.BORDER_CONSTANT, value=255)
+        words = pytesseract.image_to_data(
+            image, config="--psm 7 -c tessedit_char_whitelist=01-",
+            output_type=pytesseract.Output.DICT,
+        )
+        value = "".join(words["text"])
+        if not re.fullmatch(r"[01]-[01]-[01]", value):
+            return None
+        scores = [float(score) for word, score in zip(words["text"], words["conf"]) if word]
+        readings.append((value, min(scores, default=0.0)))
+    first, second = readings
+    if first[0] != second[0] or min(first[1], second[1]) < 65:
+        return None
+    return first[0], min(first[1], second[1])
+
+
+def _recognize_ink_lines(image):
+    """Retry single-column pen writing with separate, tightly cropped lines."""
+    from src.services.handwriting_ocr_engine import recognize_lines_trocr
+
+    height, width = image.shape[:2]
+    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+    ink = cv2.inRange(hsv, (92, 45, 25), (155, 255, 235))
+    method = "blue_ink_line_trocr"
+    if cv2.countNonZero(ink) < height * width * 0.002:
+        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+        local = cv2.GaussianBlur(gray, (0, 0), max(5, width / 120))
+        ink = cv2.compare(cv2.subtract(local, gray), 24, cv2.CMP_GE)
+        method = "dark_ink_line_trocr"
+    ink_ratio = cv2.countNonZero(ink) / (height * width)
+    if not 0.002 <= ink_ratio <= 0.18:
+        return []
+    profile = cv2.GaussianBlur((ink > 0).sum(axis=1).astype("float32").reshape(-1, 1), (1, 7), 0).ravel()
+    active_rows = np.flatnonzero(profile >= max(5, width * 0.01))
+    bands = [
+        (int(band[0]), int(band[-1]))
+        for band in np.split(active_rows, np.where(np.diff(active_rows) > max(4, height // 300))[0] + 1)
+        if len(band) >= 8
+    ]
+    if not 6 <= len(bands) <= 24:
+        return []
+    crops, boxes = [], []
+    for index, (top, bottom) in enumerate(bands):
+        lower = min(height, bottom + max(5, height // 85))
+        upper = max(0, top - max(5, height // 85))
+        if index:
+            upper = max(upper, (bands[index - 1][1] + top) // 2)
+        if index + 1 < len(bands):
+            lower = min(lower, (bottom + bands[index + 1][0]) // 2)
+        x = np.where(ink[upper:lower] > 0)[1]
+        if not len(x) or np.ptp(x) < width * 0.035:
+            continue
+        left, right = max(0, int(x.min()) - 8), min(width, int(x.max()) + 9)
+        crops.append(image[upper:lower, left:right])
+        boxes.append((left, upper, right, lower))
+    readings = recognize_lines_trocr(crops)
+    if not readings:
+        return []
+
+    has_rx = any(
+        re.fullmatch(r"r\s*x[.:]?", text.strip(), re.I) and confidence >= 60
+        for text, confidence in readings
+    )
+    groups = []
+    current = None
+    for (text, confidence), box in zip(readings, boxes):
+        text = text.strip()
+        if (current and box[1] - current["boxes"][-1][3] <= height * 0.08
+                and not any(_read_rx_regimen(text)) and re.fullmatch(r"[01OolIl\s.-]{4,16}", text)):
+            left, top, right, bottom = box
+            schedule = _read_cropped_schedule(ink[top:bottom, left:right])
+            if schedule:
+                candidate, score = schedule
+                current["lines"].append({"text": candidate, "raw_text": text, "confidence": score})
+                current["boxes"].append(box)
+                continue
+        # A formulation followed by a candidate name is an explicit new entry.
+        if confidence >= 60 and re.match(
+            r"^(?:[\dIl]\s*[.)]\s*|[-\u2022]\s+)?(?:tab(?:let)?|cap(?:sule)?|syp|syrup|inj)[.\- (]+\s*[A-Za-z]",
+            text, re.I,
+        ):
+            current = {"lines": [], "boxes": []}
+            groups.append(current)
+        elif not any(_read_rx_regimen(text)):
+            if re.search(r"\b\d+(?:\.\d+)?\s*(?:mg|mcg|ml)\b", text, re.I):
+                return []
+            if confidence >= 65 and len(text) >= 8:
+                current = None
+            continue
+        elif current is None or box[1] - current["boxes"][-1][3] > height * 0.08:
+            continue
+        current["lines"].append({"text": text, "confidence": confidence})
+        current["boxes"].append(box)
+
+    starts = [group["boxes"][0][0] for group in groups]
+    if len(starts) < (2 if has_rx else 3) or max(starts) - min(starts) > width * 0.22:
+        return []
+    rows = []
+    for group in groups:
+        lines, bounds = group["lines"], group["boxes"]
+        main, *directions = [line["text"] for line in lines]
+        block = {
+            "main_text": main, "sub_texts": directions,
+            "full_text": " | ".join(line.get("raw_text", line["text"]) for line in lines),
+            "lines": lines, "confidence": lines[0]["confidence"],
+        }
+        x0, y0 = min(box[0] for box in bounds), min(box[1] for box in bounds)
+        x1, y1 = max(box[2] for box in bounds), max(box[3] for box in bounds)
+        row = _parse_freeform_medicine_block(block, len(rows) + 1, [x0 / width, y0 / height, (x1 - x0) / width, (y1 - y0) / height])
+        row["review_status"] = "review_needed"
+        row["is_uncertain"] = True
+        row["extraction_method"] = method
+        rows.append(row)
+    return rows
+
+
 def process_report_file(file_path: Union[str, Path]) -> Dict[str, Any]:
     """
     Process any supported document (text PDF, scanned PDF, multi-page PDF, JPG, PNG).
@@ -2905,8 +3156,25 @@ def process_report_file(file_path: Union[str, Path]) -> Dict[str, Any]:
                     if tab_res and tab_res.get("extracted_medications"):
                         return tab_res
 
-                # 2. Layout-Aware Free-Form Handwritten Prescription Detection (two-column Rx pads & scattered notes)
+                # Retry visually separate pen lines before whole-page OCR.
                 ff_layout = detect_freeform_prescription_layout(str(path))
+                ink_rows = _recognize_ink_lines(cv_raw) if ff_layout else []
+                if ink_rows and all(not row["medicine_name"].startswith("Unclear") for row in ink_rows) and sum(
+                    any(not _missing_regimen_value(row.get(field)) for field in _REGIMEN_FIELDS)
+                    for row in ink_rows
+                ) >= 2:
+                    raw = "\n".join(row["raw_text"] for row in ink_rows)
+                    findings = extract_medical_findings(raw, [], ink_rows, "Handwritten Prescription")
+                    return {
+                        "status": "success", "doc_type": "Handwritten Prescription",
+                        "extracted_rows": [], "extracted_medications": ink_rows,
+                        "document_findings": findings, "raw_text": raw, "pages_processed": 1,
+                        "findings_count": len(ink_rows) + len(findings), "is_handwritten": True,
+                        "average_confidence": round(sum(row["confidence"] for row in ink_rows) / len(ink_rows), 1),
+                        "message": f"Detected {len(ink_rows)} handwritten entries for doctor review.",
+                    }
+
+                # 2. Layout-Aware Free-Form Handwritten Prescription Detection (two-column Rx pads & scattered notes)
                 if ff_layout and ff_layout.get("is_two_column") and (
                     ff_layout.get("blue_ink_ratio", 0.0) >= 0.10 or ff_layout.get("was_cropped")
                 ):
@@ -2959,6 +3227,22 @@ def process_report_file(file_path: Union[str, Path]) -> Dict[str, Any]:
                 is_handwritten=is_handwritten,
                 page_no=1
             )
+
+            # Whole-page OCR can find medicine names while missing directions.
+            if (
+                not lab_rows
+                and any(_missing_regimen_value(row.get(field)) for row in med_rows for field in _REGIMEN_FIELDS)
+                and (is_handwritten or (ff_layout or {}).get("blue_ink_ratio", 0) >= 0.10)
+            ):
+                line_result = extract_freeform_handwritten_prescription(
+                    str(path), filename=path.name, page_no=1, layout=ff_layout
+                )
+                line_meds = (line_result or {}).get("extracted_medications", [])
+                if len(med_rows) == len(line_meds) == 1 and not line_meds[0].get("is_cancelled") and all(
+                    _missing_regimen_value(med_rows[0].get(field)) for field in _REGIMEN_FIELDS
+                ) and any(not _missing_regimen_value(line_meds[0].get(field)) for field in _REGIMEN_FIELDS):
+                    return line_result
+                _merge_handwritten_regimens(med_rows, line_meds)
 
             # 3. Free-form handwritten fallback when whole-page OCR finds 0 medications on a handwritten prescription
             if (

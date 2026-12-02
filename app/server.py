@@ -9,9 +9,11 @@ import asyncio
 from contextlib import asynccontextmanager
 from functools import lru_cache
 import json
+import logging
 import os
 import sys
 import urllib.parse
+from urllib.error import URLError
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
@@ -27,6 +29,8 @@ from starlette.exceptions import HTTPException
 
 from src.database.connection import get_db
 from src.database.schema import init_db
+from src.database.postgres import database_url, settings
+from src.services.namcs_archive import get_archive_profile, search_archive
 from src.services.patient_service import (
     register_or_get_patient, find_patient_by_phone, find_patient_by_id,
     create_visit, get_active_visits, get_visit_details, get_patient_history,
@@ -37,7 +41,7 @@ from src.services.patient_service import (
 )
 from src.services.report_service import (
     store_and_register_report, get_reports_for_visit, get_reports_for_patient,
-    get_report_by_id, ReportValidationError
+    get_report_by_id, get_cloud_report_content, report_processing_path, ReportValidationError
 )
 from src.services.ocr_service import process_report_file, is_tesseract_available
 from src.services.summary_service import generate_clinical_summary, save_summary, build_temporal_reasoning
@@ -45,6 +49,11 @@ from src.services.doctor_service import (
     record_doctor_decision, save_doctor_notes, get_longitudinal_labs
 )
 from src.services.prescription_safety_service import check_prescription_safety
+from src.services.workflow_chat import TOPICS, workflow_answer
+from src.services.intake_questions import (
+    MAX_ANSWER_LENGTH, MAX_DESCRIPTION_LENGTH, MAX_FOLLOWUPS, QUESTIONS,
+    next_question, summarize_visit_reason,
+)
 from src.services.auth_service import (
     authenticate_staff, create_staff_session, create_patient_session,
     get_staff_session, get_patient_session, revoke_staff_session
@@ -77,8 +86,13 @@ async def warm_clinical_services():
     await asyncio.to_thread(get_extractor)
 
 
+logger = logging.getLogger("uvicorn.error")
+
+
 @asynccontextmanager
-async def application_lifespan(_app):
+async def application_lifespan(app):
+    if database_url():
+        await asyncio.to_thread(init_db)
     await warm_clinical_services()
     yield
 
@@ -109,6 +123,23 @@ def require_patient(request, patient_id=None, visit_id=None):
     if visit_id and identity["visit_id"] != visit_id:
         return None, JSONResponse({"error": "Patient session does not match this visit"}, status_code=403)
     return identity, None
+
+
+async def local_demo_password(request):
+    if (
+        os.environ.get("CHAKSHU_LOCAL_DEMO_AUTOFILL") != "1"
+        or not request.client
+        or request.client.host not in {"127.0.0.1", "::1"}
+        or request.url.hostname not in {"localhost", "127.0.0.1", "::1"}
+        or request.headers.get("sec-fetch-site") != "same-origin"
+    ):
+        raise HTTPException(404)
+    role = request.path_params["role"]
+    config_key = {"doctor": "CHAKSHU_DOCTOR_PASSWORD", "nurse": "CHAKSHU_NURSE_PASSWORD"}.get(role)
+    password = settings().get(config_key) if config_key else None
+    if not password:
+        raise HTTPException(404)
+    return JSONResponse({"password": password}, headers={"Cache-Control": "no-store"})
 
 
 async def staff_login(request):
@@ -142,9 +173,24 @@ async def health(request):
         "status": "healthy",
         "tesseract_available": is_tesseract_available(),
         "model_mode": get_extractor().mode,
-        "database": "sqlite_connected",
+        "database": "supabase_connected" if database_url() else "sqlite_connected",
         "llm_providers": llm_status,
     })
+
+
+async def workflow_chat(request):
+    _, error = await asyncio.to_thread(require_staff, request, "doctor", "nurse")
+    if error:
+        return error
+    topic = (await request.json()).get("topic")
+    if not isinstance(topic, str) or topic not in TOPICS:
+        return JSONResponse({"error": "Choose a workflow question."}, status_code=400)
+    try:
+        answer = await asyncio.to_thread(workflow_answer, topic)
+    except (OSError, ValueError) as exc:
+        logger.warning("Gemini workflow help unavailable (%s)", getattr(exc, "code", type(exc).__name__))
+        return JSONResponse({"answer": TOPICS[topic], "source": "guide"})
+    return JSONResponse({"answer": answer, "source": "gemini"})
 
 
 async def list_visits(request):
@@ -194,9 +240,11 @@ async def search_patients(request):
     if error:
         return error
     q = request.query_params.get("q", "").strip()
+    records_search = request.query_params.get("records") == "1"
+    archive_matches = await asyncio.to_thread(search_archive, q) if records_search and q else []
     with get_db() as conn:
         if not q:
-            rows = conn.execute("SELECT * FROM patients ORDER BY registered_at DESC LIMIT 25").fetchall()
+            rows = conn.execute("SELECT * FROM patients WHERE patient_id NOT LIKE 'NAMCS-%' ORDER BY registered_at DESC LIMIT 25").fetchall()
             return JSONResponse([dict(r) for r in rows])
 
         q_norm = normalize_patient_id(q)
@@ -206,11 +254,12 @@ async def search_patients(request):
         rows = conn.execute(
             """
             SELECT * FROM patients
-            WHERE phone LIKE ?
+            WHERE patient_id NOT LIKE 'NAMCS-%'
+              AND (phone LIKE ?
                OR phone LIKE ?
                OR LOWER(name) LIKE ?
                OR LOWER(patient_id) LIKE ?
-               OR LOWER(patient_id) LIKE ?
+               OR LOWER(patient_id) LIKE ?)
             ORDER BY registered_at DESC LIMIT 25
             """,
             (f"%{q}%", f"%{q_phone}%", f"%{q.lower()}%", f"%{q.lower()}%", f"%{q_norm.lower()}%")
@@ -219,13 +268,14 @@ async def search_patients(request):
         results = [dict(r) for r in rows]
         # If no direct matches, attempt fuzzy compact match on patient ID
         if not results and compact_q:
-            all_rows = conn.execute("SELECT * FROM patients ORDER BY registered_at DESC LIMIT 50").fetchall()
+            all_rows = conn.execute("SELECT * FROM patients WHERE patient_id NOT LIKE 'NAMCS-%' ORDER BY registered_at DESC LIMIT 50").fetchall()
             for r in all_rows:
                 db_compact = str(r["patient_id"] or "").replace("-", "").replace(" ", "").lower()
                 if compact_q in db_compact:
                     results.append(dict(r))
 
-        return JSONResponse(results)
+        existing = {match["patient_id"] for match in archive_matches}
+        return JSONResponse((archive_matches + [row for row in results if row["patient_id"] not in existing])[:25])
 
 
 async def get_patient(request):
@@ -306,6 +356,82 @@ async def register_patient_endpoint(request):
         "patient_token": patient_token,
         "patient_token_expires_at": patient_token_expires_at
     })
+
+
+async def visit_reason_endpoint(request):
+    """Suggest a short visit reason from a consenting patient's description."""
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    if not isinstance(body, dict) or not isinstance(body.get("visit_id"), str) or not body["visit_id"]:
+        return JSONResponse({"error": "An encounter is required."}, status_code=400)
+    _, error = await asyncio.to_thread(require_patient, request, visit_id=body["visit_id"])
+    if error:
+        return error
+    if body.get("consent") is not True:
+        return JSONResponse({"error": "Consent is required."}, status_code=400)
+    description = body.get("description")
+    if not isinstance(description, str) or not description.strip() or len(description) > MAX_DESCRIPTION_LENGTH:
+        return JSONResponse({"error": "Enter a description of up to 6,000 characters."}, status_code=400)
+    try:
+        reason = await asyncio.to_thread(summarize_visit_reason, description)
+    except (URLError, TimeoutError, ValueError):
+        return JSONResponse({"error": "Couldn't summarize the description. You can enter a reason yourself."}, status_code=503)
+    return JSONResponse({"reason": reason})
+
+
+async def intake_question_endpoint(request):
+    """Select a follow-up for the patient's current encounter."""
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    if not isinstance(body, dict) or not isinstance(body.get("visit_id"), str) or not body["visit_id"]:
+        return JSONResponse({"error": "An encounter is required."}, status_code=400)
+    identity, error = await asyncio.to_thread(require_patient, request, visit_id=body["visit_id"])
+    if error:
+        return error
+    consent = bool(body.get("consent", False))
+    language = body.get("language", "en")
+    reason = body.get("reason", "")
+    answers = body.get("answers", {})
+    if (not isinstance(reason, str) or not reason.strip() or len(reason) > MAX_ANSWER_LENGTH
+        or not isinstance(answers, dict) or len(answers) > MAX_FOLLOWUPS
+        or any(key not in QUESTIONS or not isinstance(value, str) or len(value) > MAX_ANSWER_LENGTH
+               for key, value in answers.items())):
+        return JSONResponse({"error": "Invalid guided intake answers."}, status_code=400)
+    result = await asyncio.to_thread(
+        next_question,
+        reason.strip(),
+        answers,
+        language=language,
+        consent=consent,
+    )
+    # Bind chat session and reply to authenticated visit in audit log
+    try:
+        with get_db() as conn:
+            conn.execute(
+                """
+                INSERT INTO audit_logs (event_type, user_id, details)
+                VALUES (?, ?, ?)
+                """,
+                (
+                    "guided_intake_question",
+                    identity.get("patient_id", "patient"),
+                    json.dumps({
+                        "visit_id": body["visit_id"],
+                        "language": language,
+                        "consent": consent,
+                        "question_id": result.get("question_id"),
+                        "source": result.get("source"),
+                        "urgent": result.get("urgent", False),
+                    }),
+                ),
+            )
+    except Exception as log_err:
+        logger.debug("[IntakeQuestion] Audit logging failed: %s", log_err)
+    return JSONResponse(result)
 
 
 async def save_intake_endpoint(request):
@@ -448,15 +574,15 @@ async def upload_report_endpoint(request):
 
         # Extract lab records, medications, and findings via structured PDF or OCR
         try:
-            extraction_res = process_report_file(rep_rec["storage_path"])
+            with report_processing_path(rep_rec) as report_path:
+                extraction_res = process_report_file(str(report_path))
         except Exception as ocr_err:
             with get_db() as conn:
                 conn.execute(
                     "UPDATE reports SET extraction_status = 'Failed', error_message = ? WHERE report_id = ?",
                     (str(ocr_err), rep_rec["report_id"])
                 )
-            raise ocr_err
-
+            raise
         doc_type = extraction_res.get("doc_type", "Medical Report")
         ext_status = "Completed" if extraction_res.get("status") in ["success", "warning"] else "Failed"
         findings_count = extraction_res.get("findings_count", 0)
@@ -715,7 +841,15 @@ async def chat_start_endpoint(request):
     except Exception:
         known = {}
 
-    result = start_chat_session(visit_id=visit_id, patient_id=patient_id, known=known)
+    language = "en"
+    try:
+        body = await request.json()
+        if isinstance(body, dict):
+            language = body.get("language", "en")
+    except Exception:
+        pass
+
+    result = start_chat_session(visit_id=visit_id, patient_id=patient_id, known=known, language=language)
     return JSONResponse(result)
 
 
@@ -728,13 +862,14 @@ async def chat_message_endpoint(request):
     body = await request.json()
     session_id = body.get("session_id", "").strip()
     patient_text = body.get("message", "").strip()
+    language = body.get("language")
 
     if not session_id:
         return JSONResponse({"error": "session_id is required"}, status_code=400)
     if not patient_text:
         return JSONResponse({"error": "message is required"}, status_code=400)
 
-    result = handle_chat_message(session_id=session_id, patient_text=patient_text)
+    result = handle_chat_message(session_id=session_id, patient_text=patient_text, language=language)
     return JSONResponse(result)
 
 
@@ -785,7 +920,9 @@ async def get_patient_records_endpoint(request):
         if not patient_id:
             return JSONResponse({"error": "Patient identifier is required"}, status_code=400)
 
-        profile = get_patient_complete_timeline(patient_id)
+        profile = await asyncio.to_thread(get_archive_profile, patient_id)
+        if profile is None:
+            profile = get_patient_complete_timeline(patient_id)
         if not profile:
             return JSONResponse({"error": f"Patient record '{patient_id}' was not found in the hospital system"}, status_code=404)
         return JSONResponse(profile)
@@ -808,6 +945,17 @@ async def download_report_endpoint(request):
     rep = get_report_by_id(report_id)
     if not rep:
         return JSONResponse({"error": "Report not found"}, status_code=404)
+    if identity.get("patient_id") and identity["patient_id"] != rep["patient_id"]:
+        return JSONResponse({"error": "Report not found"}, status_code=404)
+    if database_url():
+        content = await asyncio.to_thread(get_cloud_report_content, report_id)
+        if content is None:
+            return JSONResponse({"error": "Report file is missing"}, status_code=404)
+        filename = urllib.parse.quote(rep["filename"], safe="")
+        return Response(content, media_type="application/octet-stream", headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{filename}",
+            "Cache-Control": "no-store",
+        })
     path = Path(rep["storage_path"])
     if not path.exists():
         return JSONResponse({"error": "Report file is missing from storage disk"}, status_code=404)
@@ -865,6 +1013,8 @@ async def download_report_region_endpoint(request):
 
 routes = [
     Route("/api/health", health, methods=["GET"]),
+    Route("/api/workflow-chat", workflow_chat, methods=["POST"]),
+    Route("/api/auth/staff/local-demo/{role}", local_demo_password),
     Route("/api/auth/staff/login", staff_login, methods=["POST"]),
     Route("/api/auth/staff/me", staff_me, methods=["GET"]),
     Route("/api/auth/staff/logout", staff_logout, methods=["POST"]),
@@ -877,6 +1027,8 @@ routes = [
     Route("/api/patients/{patient_id}/records", get_patient_records_endpoint, methods=["GET"]),
     Route("/api/patients/{patient_id}", get_patient, methods=["GET"]),
     Route("/api/intake", save_intake_endpoint, methods=["POST"]),
+    Route("/api/intake/visit-reason", visit_reason_endpoint, methods=["POST"]),
+    Route("/api/intake/question", intake_question_endpoint, methods=["POST"]),
     Route("/api/vitals", save_vitals_endpoint, methods=["POST"]),
     Route("/api/reports/upload", upload_report_endpoint, methods=["POST"]),
     Route("/api/reports/{report_id}/file", download_report_endpoint, methods=["GET"]),
@@ -914,7 +1066,7 @@ middleware = [
     )
 ]
 
-app = Starlette(debug=True, routes=routes, middleware=middleware, lifespan=application_lifespan)
+app = Starlette(debug=not bool(database_url()), routes=routes, middleware=middleware, lifespan=application_lifespan)
 
 if __name__ == "__main__":
     import uvicorn

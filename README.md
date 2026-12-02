@@ -24,7 +24,7 @@ In hospital outpatient departments (OPDs), doctors typically have only 3–5 min
 
 ## AI and Intelligent Automation Used
 
-Chakshu does **not** call an external generative-AI API at runtime, and it does not require OpenAI, Anthropic, Gemini, or similar API keys. Its intelligent features are local, reviewable, and deliberately non-autonomous:
+Chakshu runs its clinical workflow features locally. The optional staff Workflow help chatbot uses Gemini when `GEMINI_API_KEY` is set in the server-side `.env`. It sends only preset navigation prompts and falls back to the built-in guide when Gemini is unavailable.
 
 | Capability | Implementation | Safety boundary |
 | :--- | :--- | :--- |
@@ -212,6 +212,45 @@ Use the nurse or doctor search field to find a patient by name, MRN, phone numbe
   - Original files are validated (magic bytes, MIME type) and deduplicated via SHA-256 in `data/uploads/`.
 
 ### Is OCR present?
+
+The standalone A–Z handwriting pilot reads isolated English letters from PNG,
+JPEG, and PDF files. For scanned PDF pages, it renders the page and runs the
+character model. For pages with selectable English text, it removes non-letter
+characters while preserving whitespace. Output is lowercase. Raster input
+works best with dark, separated letters on a clean, light background. Connected
+handwriting and prescription transcription require a line-level recognizer.
+
+From the repository root:
+
+```powershell
+python tools/handwriting_ocr.py train "Chakshu_Handwriting_A-Z_Dataset (1).zip"
+python tools/handwriting_ocr.py extract "path/to/scan.pdf"
+```
+
+The trainer writes `model.pt` and `evaluation.json` under
+`output/handwriting_ocr/`. Validation and test each use one original crop per
+letter, with all variants of those crops excluded from training. The evaluation
+measures accuracy on held-out crops from the dataset's single writer.
+
+For NIST Handwriting Sample Forms, the structured page OCR reads the
+handwritten digit fields and the two alphabet fields. It aligns the page
+using printed borders, crops the fields, and returns their values as JSON.
+The free-text paragraph and personal-information fields are outside this
+model's field coverage.
+
+```powershell
+python tools/hsf_ocr.py train hsf_page.zip --references tmp/hsfsys2_2.zip
+python tools/hsf_ocr.py extract "path/to/handwriting-form.png"
+```
+
+The reference ZIP is the distribution file on NIST's
+[Public Domain OCR page](https://www.nist.gov/services-resources/software/public-domain-ocr).
+Training pairs the available reference prompts with their template IDs and
+uses the shared digit prompt for additional training pages. Evaluation
+holds out writers and reports character accuracy and exact-field accuracy
+against the prompts. Writers sometimes deviate from the prompts. The
+checkpoint and report are saved under `output/hsf_ocr/`. Extraction accepts
+PNG, JPEG, and PDF files. Install `opencv-python` if `cv2` is unavailable.
 
 Yes. OCR is implemented in `src/services/ocr_service.py`, with two report paths:
 
@@ -488,3 +527,43 @@ To verify seamless LLM failover without disrupting the user:
 - **Audit Logging**: All view actions, vitals entries, notes saves, and report uploads are logged in `audit_logs`.
 - **Deduplication**: SHA-256 hashing prevents storage of duplicate documents.
 - **Clinical Safety Boundary**: The summary, temporal reasoning, and prescription checks are review aids. They cannot independently diagnose, prescribe, or change medication.
+
+## NAMCS 2024 archive
+
+Search for `NAMCS` or a survey visit ID in Patient Records. The staff queues
+contain live visits. NAMCS survey encounters are available through the Patient
+Records archive.
+
+## Supabase Patient Records
+
+Set these server-only values in the environment or the git-ignored root .env:
+
+```dotenv
+SUPABASE_DB_URL=
+CHAKSHU_DOCTOR_PASSWORD=
+CHAKSHU_NURSE_PASSWORD=
+```
+
+Use the project's PostgreSQL connection string from the Supabase Connect
+dialog (Session pooler for IPv4), with SSL enabled. Prefer sslmode=verify-full
+and configure the Supabase root certificate when needed. The staff password
+settings provision the doctor.demo and nurse.demo usernames using your own
+passwords. Supply them on first setup.
+
+With the app stopped, install the dependencies and import the archive before
+starting the server. Include --migrate-local on a fresh destination if
+existing SQLite patient histories and their original report files should be
+copied. Staff sessions and credentials are provisioned separately.
+
+```powershell
+python -m pip install -r requirements.txt
+python tools/import_supabase_records.py --migrate-local
+python run.py
+```
+
+Patient Records can find the imported survey by searching NAMCS or a visit ID,
+for example NAMCS-SURVEY-000002. ICD-10-CM codes, labels, explanations, and primary
+status are displayed when available. The archive remains separate from the
+active queue. With SUPABASE_DB_URL set, new clinical records and report files
+are committed to PostgreSQL in the private chakshu schema, and staff-authorized
+Records requests read from that database.

@@ -2,15 +2,20 @@
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from starlette.testclient import TestClient
 
 from src.database import schema
 from src.database.connection import get_db
+from src.database.postgres import settings
 
 
 class AuthenticatedLifecycleTests(unittest.TestCase):
     def setUp(self):
+        local_database = patch.dict(settings(), {"SUPABASE_DB_URL": ""})
+        local_database.start()
+        self.addCleanup(local_database.stop)
         self.temp_dir = tempfile.TemporaryDirectory()
         self.original_db_path = schema.DEFAULT_DB_PATH
         schema.DEFAULT_DB_PATH = Path(self.temp_dir.name) / "lifecycle.db"
@@ -70,7 +75,12 @@ class AuthenticatedLifecycleTests(unittest.TestCase):
 
         nurse_token = self.login("nurse.demo", "Nurse123!")
         doctor_token = self.login("doctor.demo", "Doctor123!")
-        self.assertEqual(self.client.get("/api/visits", headers=self.auth(nurse_token)).status_code, 200)
+        nurse_queue = self.client.get("/api/visits", headers=self.auth(nurse_token))
+        self.assertEqual(nurse_queue.status_code, 200)
+        self.assertIn(visit_id, [visit["visit_id"] for visit in nurse_queue.json()])
+        doctor_queue = self.client.get("/api/visits", headers=self.auth(doctor_token))
+        self.assertEqual(doctor_queue.status_code, 200)
+        self.assertNotIn(visit_id, [visit["visit_id"] for visit in doctor_queue.json()])
         self.assertEqual(
             self.client.get(f"/api/patients/{patient_id}/records", headers=self.auth(nurse_token)).status_code,
             403,

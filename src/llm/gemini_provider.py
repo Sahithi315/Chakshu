@@ -1,7 +1,7 @@
 """Google Gemini provider — maps SDK exceptions to normalized errors."""
 from __future__ import annotations
-import os
 import time
+from src.database.postgres import settings as app_settings
 from .base import LLMProvider, LLMResult, RateLimitError, QuotaExhaustedError
 from .base import TimeoutError as LLMTimeoutError, ServerError, AuthError, BadRequestError, LLMError
 
@@ -14,13 +14,13 @@ class GeminiProvider(LLMProvider):
         self._model_name_cached = ""
 
     def is_configured(self) -> bool:
-        return bool(os.environ.get("GEMINI_API_KEY", "").strip())
+        return bool(app_settings().get("GEMINI_API_KEY", "").strip())
 
     def _get_model(self, model_name: str):
         try:
             import google.generativeai as genai
             if self._model_name_cached != model_name:
-                genai.configure(api_key=os.environ.get("GEMINI_API_KEY", ""))
+                genai.configure(api_key=app_settings().get("GEMINI_API_KEY", ""))
                 self._model = genai.GenerativeModel(model_name)
                 self._model_name_cached = model_name
             return self._model
@@ -31,7 +31,7 @@ class GeminiProvider(LLMProvider):
                  temperature: float = 0.3, timeout: float = 6.0) -> LLMResult:
         try:
             import google.generativeai as genai
-            model_name = os.environ.get("GEMINI_MODEL", "gemini-1.5-flash")
+            model_name = app_settings().get("GEMINI_MODEL", "gemini-3.5-flash-lite")
             full_prompt = f"{system}\n\n{prompt}" if system else prompt
             model = self._get_model(model_name)
             t0 = time.monotonic()

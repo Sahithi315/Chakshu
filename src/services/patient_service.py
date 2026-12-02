@@ -2,10 +2,12 @@
 from datetime import datetime
 import hashlib
 import json
+import logging
 import os
 import re
 import uuid
 from src.database.connection import get_db
+from src.services.clinical_text import clean_clinical_entry
 
 
 class PatientNameConflictError(ValueError):
@@ -305,16 +307,17 @@ def create_visit(patient_id, allow_duplicate_today=False, db_path=None):
         return dict(visit_row)
 
 
-def get_active_visits(db_path=None, needs_vitals=False):
+def get_active_visits(db_path=None, needs_vitals=None):
     """Retrieve visits, optionally limited to waiting patients without vitals."""
     with get_db(db_path) as conn:
         queue_filter = """WHERE v.status != 'completed'
           AND v.visit_id NOT LIKE 'NAMCS-%'
           AND v.patient_id NOT LIKE 'NAMCS-%'
         """
-        if needs_vitals:
-            queue_filter += """
-              AND NOT EXISTS (
+        if needs_vitals is not None:
+            completion_check = "NOT EXISTS" if needs_vitals else "EXISTS"
+            queue_filter += f"""
+              AND {completion_check} (
                   SELECT 1 FROM nurse_queue_completions nqc
                   WHERE nqc.visit_id = v.visit_id
               )
@@ -334,114 +337,111 @@ def get_active_visits(db_path=None, needs_vitals=False):
 
 def sync_unprocessed_reports(visit_id, conn):
     """Ensure any uploaded report for visit has been processed for labs, meds, and findings."""
-    try:
-        from src.services.ocr_service import process_report_file
-        from src.services.report_service import report_processing_path
-        rep_rows = conn.execute("SELECT * FROM reports WHERE visit_id = ?", (visit_id,)).fetchall()
-        for r in rep_rows:
-            r_dict = dict(r)
-            rid = r_dict["report_id"]
+    from src.services.ocr_service import process_report_file
+    from src.services.report_service import report_processing_path
+    rep_rows = conn.execute("SELECT * FROM reports WHERE visit_id = ?", (visit_id,)).fetchall()
+    for r in rep_rows:
+        r_dict = dict(r)
+        rid = r_dict["report_id"]
 
-            has_labs = conn.execute("SELECT 1 FROM extracted_results WHERE report_id = ? LIMIT 1", (rid,)).fetchone()
-            has_meds = conn.execute("SELECT 1 FROM extracted_medications WHERE report_id = ? LIMIT 1", (rid,)).fetchone()
+        has_labs = conn.execute("SELECT 1 FROM extracted_results WHERE report_id = ? LIMIT 1", (rid,)).fetchone()
+        has_meds = conn.execute("SELECT 1 FROM extracted_medications WHERE report_id = ? LIMIT 1", (rid,)).fetchone()
 
-            if not has_labs and not has_meds:
-                try:
-                    with report_processing_path(r_dict, conn=conn) as storage_path:
-                        if not storage_path.is_file():
-                            continue
-                        res = process_report_file(str(storage_path))
-                except Exception as ocr_err:
-                    conn.execute(
-                        "UPDATE reports SET extraction_status = 'Failed', error_message = ? WHERE report_id = ?",
-                        (str(ocr_err), rid)
-                    )
-                    continue
-                doc_type = res.get("doc_type", "Medical Report")
-                status = "Completed" if res.get("status") in ["success", "warning"] else "Failed"
-                findings_count = res.get("findings_count", 0)
+        if not has_labs and not has_meds:
+            try:
+                with report_processing_path(r_dict, conn=conn) as storage_path:
+                    if not storage_path.is_file():
+                        continue
+                    res = process_report_file(str(storage_path))
+            except (OSError, RuntimeError, ValueError) as ocr_err:
+                conn.execute(
+                    "UPDATE reports SET extraction_status = 'Failed', error_message = ? WHERE report_id = ?",
+                    (str(ocr_err), rid)
+                )
+                continue
+            doc_type = res.get("doc_type", "Medical Report")
+            status = "Completed" if res.get("status") in ["success", "warning"] else "Failed"
+            findings_count = res.get("findings_count", 0)
 
+            conn.execute(
+                """
+                UPDATE reports SET doc_type = ?, extraction_status = ?, findings_count = ?, error_message = ?
+                WHERE report_id = ?
+                """,
+                (doc_type, status, findings_count, res.get("message", ""), rid)
+            )
+
+            conn.execute("DELETE FROM extracted_results WHERE report_id = ?", (rid,))
+            for lab in res.get("extracted_rows", []):
+                eid = f"EXT-{os.urandom(4).hex()}"
                 conn.execute(
                     """
-                    UPDATE reports SET doc_type = ?, extraction_status = ?, findings_count = ?, error_message = ?
-                    WHERE report_id = ?
+                    INSERT OR IGNORE INTO extracted_results (
+                        extract_id, report_id, patient_id, visit_id, test_name, test_value,
+                        unit, reference_range, range_note, page, bbox_json, source_line, quote_ok, extraction_method
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
-                    (doc_type, status, findings_count, res.get("message", ""), rid)
+                    (eid, rid, r_dict["patient_id"], visit_id, lab["test"], lab["value"],
+                     lab.get("unit", ""), lab.get("reference_range", ""), lab.get("range_note", ""),
+                     lab.get("page", 1), json.dumps(lab.get("bbox", [])), lab.get("source_line", ""),
+                     1 if lab.get("quote_ok", True) else 0, lab.get("extraction_method", "ocr"))
                 )
 
-                conn.execute("DELETE FROM extracted_results WHERE report_id = ?", (rid,))
-                for lab in res.get("extracted_rows", []):
-                    eid = f"EXT-{os.urandom(4).hex()}"
-                    conn.execute(
-                        """
-                        INSERT OR IGNORE INTO extracted_results (
-                            extract_id, report_id, patient_id, visit_id, test_name, test_value,
-                            unit, reference_range, range_note, page, bbox_json, source_line, quote_ok, extraction_method
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        """,
-                        (eid, rid, r_dict["patient_id"], visit_id, lab["test"], lab["value"],
-                         lab.get("unit", ""), lab.get("reference_range", ""), lab.get("range_note", ""),
-                         lab.get("page", 1), json.dumps(lab.get("bbox", [])), lab.get("source_line", ""),
-                         1 if lab.get("quote_ok", True) else 0, lab.get("extraction_method", "ocr"))
-                    )
+            conn.execute("DELETE FROM extracted_medications WHERE report_id = ?", (rid,))
+            for med in res.get("extracted_medications", []):
+                mid = f"MED-{uuid.uuid4().hex[:8].upper()}"
+                sr_json = json.dumps(med["source_region"]) if med.get("source_region") else None
+                fc_json = json.dumps(med["field_confidences"]) if med.get("field_confidences") else None
+                orig_ocr = json.dumps({
+                    "medicine_name": med["medicine_name"],
+                    "medicine_type": med.get("medicine_type", "Not specified"),
+                    "strength": med.get("strength", "Not specified"),
+                    "dosage": med.get("dosage", "Not specified"),
+                    "frequency": med.get("frequency", "Not specified"),
+                    "timing": med.get("timing", "Not specified"),
+                    "duration": med.get("duration", "Not specified"),
+                    "quantity": med.get("quantity", "Not specified"),
+                    "route": med.get("route", "Not specified"),
+                    "raw_text": med.get("raw_text", med.get("source_line", "")),
+                    "confidence": float(med.get("confidence", 80.0)),
+                })
+                conn.execute(
+                    """
+                    INSERT INTO extracted_medications (
+                        med_id, report_id, patient_id, visit_id, medicine_name, dosage,
+                        frequency, timing, duration, route, instructions, source_line,
+                        raw_text, confidence, confidence_level, is_handwritten, page,
+                        verification_status, extraction_method, medicine_type, strength, quantity,
+                        source_region_json, field_confidences_json, original_ocr_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (mid, rid, r_dict["patient_id"], visit_id, med["medicine_name"],
+                     med.get("dosage", "Not specified"), med.get("frequency", "Not specified"),
+                     med.get("timing", "Not specified"), med.get("duration", "Not specified"),
+                     med.get("route", "Not specified"), med.get("instructions", "Not specified"),
+                     med.get("source_line", ""), med.get("raw_text", med.get("source_line", "")),
+                     float(med.get("confidence", 80.0)), med.get("confidence_level", "medium"),
+                     int(med.get("is_handwritten", 0)), int(med.get("page", 1)),
+                     med.get("verification_status", "unverified"), med.get("extraction_method", "ocr"),
+                     med.get("medicine_type", "Not specified"), med.get("strength", "Not specified"),
+                     med.get("quantity", "Not specified"), sr_json, fc_json, orig_ocr)
+                )
 
-                conn.execute("DELETE FROM extracted_medications WHERE report_id = ?", (rid,))
-                for med in res.get("extracted_medications", []):
-                    mid = f"MED-{uuid.uuid4().hex[:8].upper()}"
-                    sr_json = json.dumps(med["source_region"]) if med.get("source_region") else None
-                    fc_json = json.dumps(med["field_confidences"]) if med.get("field_confidences") else None
-                    orig_ocr = json.dumps({
-                        "medicine_name": med["medicine_name"],
-                        "medicine_type": med.get("medicine_type", "Not specified"),
-                        "strength": med.get("strength", "Not specified"),
-                        "dosage": med.get("dosage", "Not specified"),
-                        "frequency": med.get("frequency", "Not specified"),
-                        "timing": med.get("timing", "Not specified"),
-                        "duration": med.get("duration", "Not specified"),
-                        "quantity": med.get("quantity", "Not specified"),
-                        "route": med.get("route", "Not specified"),
-                        "raw_text": med.get("raw_text", med.get("source_line", "")),
-                        "confidence": float(med.get("confidence", 80.0)),
-                    })
-                    conn.execute(
-                        """
-                        INSERT INTO extracted_medications (
-                            med_id, report_id, patient_id, visit_id, medicine_name, dosage,
-                            frequency, timing, duration, route, instructions, source_line,
-                            raw_text, confidence, confidence_level, is_handwritten, page,
-                            verification_status, extraction_method, medicine_type, strength, quantity,
-                            source_region_json, field_confidences_json, original_ocr_json
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        """,
-                        (mid, rid, r_dict["patient_id"], visit_id, med["medicine_name"],
-                         med.get("dosage", "Not specified"), med.get("frequency", "Not specified"),
-                         med.get("timing", "Not specified"), med.get("duration", "Not specified"),
-                         med.get("route", "Not specified"), med.get("instructions", "Not specified"),
-                         med.get("source_line", ""), med.get("raw_text", med.get("source_line", "")),
-                         float(med.get("confidence", 80.0)), med.get("confidence_level", "medium"),
-                         int(med.get("is_handwritten", 0)), int(med.get("page", 1)),
-                         med.get("verification_status", "unverified"), med.get("extraction_method", "ocr"),
-                         med.get("medicine_type", "Not specified"), med.get("strength", "Not specified"),
-                         med.get("quantity", "Not specified"), sr_json, fc_json, orig_ocr)
-                    )
-
-                conn.execute("DELETE FROM document_findings WHERE report_id = ?", (rid,))
-                for f_item in res.get("document_findings", []):
-                    fid = f"FND-{uuid.uuid4().hex[:8].upper()}"
-                    f_sr_json = json.dumps(f_item["source_region"]) if f_item.get("source_region") else None
-                    conn.execute(
-                        """
-                        INSERT INTO document_findings (
-                            finding_id, report_id, patient_id, visit_id, category, title, detail,
-                            severity, is_automated, source_line, source_region_json
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        """,
-                        (fid, rid, r_dict["patient_id"], visit_id, f_item.get("category", "diagnostic_observation"),
-                         f_item.get("title", "Clinical Finding"), f_item.get("detail", ""), f_item.get("severity", "info"),
-                         1 if f_item.get("is_automated", 1) else 0, f_item.get("source_line", ""), f_sr_json)
-                    )
-    except Exception:
-        pass
+            conn.execute("DELETE FROM document_findings WHERE report_id = ?", (rid,))
+            for f_item in res.get("document_findings", []):
+                fid = f"FND-{uuid.uuid4().hex[:8].upper()}"
+                f_sr_json = json.dumps(f_item["source_region"]) if f_item.get("source_region") else None
+                conn.execute(
+                    """
+                    INSERT INTO document_findings (
+                        finding_id, report_id, patient_id, visit_id, category, title, detail,
+                        severity, is_automated, source_line, source_region_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (fid, rid, r_dict["patient_id"], visit_id, f_item.get("category", "diagnostic_observation"),
+                     f_item.get("title", "Clinical Finding"), f_item.get("detail", ""), f_item.get("severity", "info"),
+                     1 if f_item.get("is_automated", 1) else 0, f_item.get("source_line", ""), f_sr_json)
+                )
 
 
 def get_visit_details(visit_id, db_path=None):
@@ -466,7 +466,14 @@ def get_visit_details(visit_id, db_path=None):
         vitals_row = conn.execute("SELECT * FROM vitals WHERE visit_id = ?", (visit_id,)).fetchone()
         visit["vitals"] = dict(vitals_row) if vitals_row else None
 
-        sync_unprocessed_reports(visit_id, conn)
+        conn.execute("SAVEPOINT visit_report_sync")
+        try:
+            sync_unprocessed_reports(visit_id, conn)
+        except Exception as error:
+            conn.execute("ROLLBACK TO SAVEPOINT visit_report_sync")
+            logging.getLogger(__name__).warning("Visit report sync failed (%s)", type(error).__name__)
+        finally:
+            conn.execute("RELEASE SAVEPOINT visit_report_sync")
 
         rep_rows = conn.execute("SELECT * FROM reports WHERE visit_id = ? ORDER BY created_at ASC", (visit_id,)).fetchall()
         v_reports = []
@@ -796,9 +803,9 @@ def checkin_returning_patient(patient_id, verification_phone=None, db_path=None)
         last_pv = past_visits[0]
         last_intake = last_pv.get("intake") or {}
         prefill = {
-            "medical_conditions": last_intake.get("medical_conditions") or "",
-            "current_medications": last_intake.get("current_medications") or "",
-            "known_allergies": last_intake.get("known_allergies") or "",
+            "medical_conditions": clean_clinical_entry(last_intake.get("medical_conditions")),
+            "current_medications": clean_clinical_entry(last_intake.get("current_medications")),
+            "known_allergies": clean_clinical_entry(last_intake.get("known_allergies")),
             "previous_history": last_intake.get("previous_history") or ""
         }
 

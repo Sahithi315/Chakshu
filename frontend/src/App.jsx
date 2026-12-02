@@ -14,7 +14,7 @@ import WorkflowChat from './components/WorkflowChat';
 function ProtectedRoute({ role, children }) {
   const { user, loading } = useAuth();
   if (loading) return <div className="route-loading">Checking staff session...</div>;
-  if (!user) return <Navigate to="/staff/login" replace />;
+  if (!user) return <Navigate to={`/staff/login?role=${role}`} replace />;
   if (user.role !== role) return <Navigate to={user.role === 'doctor' ? '/doctor/queue' : '/nurse/queue'} replace />;
   return children;
 }

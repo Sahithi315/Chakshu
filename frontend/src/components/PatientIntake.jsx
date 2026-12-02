@@ -9,6 +9,199 @@ import {
 import ChatIntake from './ChatIntake';
 
 const FLOW_KEY = 'chakshu_patient_encounter';
+const PATIENT_UI_TRANSLATIONS = {
+  hi: {
+    'Patient OPD Check-In': 'मरीज ओपीडी चेक-इन',
+    'Smart Clinical Chatbot & Report Analysis': 'स्मार्ट क्लिनिकल चैटबॉट और रिपोर्ट विश्लेषण',
+    '🌐 Language:': '🌐 भाषा:',
+    '1. Register / Check-in': '1. पंजीकरण / चेक-इन',
+    '2. Intake Questions': '2. स्वास्थ्य संबंधी प्रश्न',
+    '3. Reports & Summary': '3. रिपोर्ट और सारांश',
+    'Registration Successful!': 'पंजीकरण सफल हुआ!',
+    'Your Permanent Patient ID (MRN) has been assigned:': 'आपकी स्थायी मरीज आईडी (MRN) जारी की गई है:',
+    'Copy Patient ID': 'मरीज आईडी कॉपी करें',
+    'Copied!': 'कॉपी हो गया!',
+    'Please save this ID!': 'कृपया इस आईडी को सुरक्षित रखें!',
+    'Continue to Clinical Intake Questions': 'स्वास्थ्य संबंधी प्रश्नों पर जाएँ',
+    'A. New Patient Registration': 'A. नए मरीज का पंजीकरण',
+    'B. Returning Patient Check-in': 'B. पुराने मरीज का चेक-इन',
+    'New Patient Registration': 'नए मरीज का पंजीकरण',
+    'Returning Patient Quick Check-in': 'पुराने मरीज का त्वरित चेक-इन',
+    'Mobile Phone Number (10 digits) *': 'मोबाइल नंबर (10 अंक) *',
+    'Full Name *': 'पूरा नाम *',
+    'Age *': 'उम्र *',
+    'Gender *': 'लिंग *',
+    'Select gender': 'लिंग चुनें',
+    'Male': 'पुरुष',
+    'Female': 'महिला',
+    'Other': 'अन्य',
+    'Registering...': 'पंजीकरण हो रहा है…',
+    'Generate Patient ID & Issue OPD Token': 'मरीज आईडी बनाएँ और ओपीडी टोकन जारी करें',
+    'Permanent Patient ID (MRN) *': 'स्थायी मरीज आईडी (MRN) *',
+    'Registered Mobile Number (Identity Verification) *': 'पंजीकृत मोबाइल नंबर (पहचान सत्यापन) *',
+    'Verifying Identity...': 'पहचान सत्यापित हो रही है…',
+    'Verify & Continue to Intake Questions': 'सत्यापित करें और स्वास्थ्य प्रश्नों पर जाएँ',
+    'Step 2: Clinical Intake Questionnaire': 'चरण 2: स्वास्थ्य संबंधी प्रश्न',
+    'Standard Intake Form': 'सामान्य जानकारी फ़ॉर्म',
+    'Switch to Chatbot': 'चैटबॉट पर जाएँ',
+    'Describe why you came to the hospital': 'बताएँ कि आप अस्पताल क्यों आए हैं',
+    'Type or speak in your preferred language.': 'अपनी पसंदीदा भाषा में लिखें या बोलें।',
+    'Microphone language': 'माइक्रोफ़ोन की भाषा',
+    'Your browser may use an online speech service. Review the text before continuing.': 'आपका ब्राउज़र ऑनलाइन वाक् सेवा का उपयोग कर सकता है। आगे बढ़ने से पहले लिखे हुए पाठ की जाँच करें।',
+    'Fill in English visit reason': 'अंग्रेज़ी में आने का कारण लिखें',
+    'Creating summary…': 'अंग्रेज़ी सारांश बनाया जा रहा है…',
+    'This sends your description to Google Gemini to create the English summary.': 'आपके विवरण का अंग्रेज़ी सारांश बनाने के लिए इसे Google Gemini को भेजा जाएगा।',
+    'Reason for your hospital visit (English) *': 'अस्पताल आने का कारण (अंग्रेज़ी में) *',
+    'Use the summary button above or enter a short reason here.': 'ऊपर दिए बटन से अंग्रेज़ी सारांश बनाएँ या यहाँ अंग्रेज़ी में छोटा कारण लिखें।',
+    'Visit reason filled in. Review it before continuing.': 'अंग्रेज़ी कारण भर दिया गया है। आगे बढ़ने से पहले जाँचें।',
+    'Optional follow-up questions': 'वैकल्पिक अनुवर्ती प्रश्न',
+    'Duration *': 'अवधि *',
+    'Select duration': 'अवधि चुनें',
+    'Less than 1 day': '1 दिन से कम',
+    '1 to 3 days': '1 से 3 दिन',
+    '4 to 7 days': '4 से 7 दिन',
+    '1 to 2 weeks': '1 से 2 सप्ताह',
+    'More than 2 weeks': '2 सप्ताह से अधिक',
+    'Severity *': 'तीव्रता *',
+    'Select severity': 'तीव्रता चुनें',
+    'Mild (manageable)': 'हल्की (सहने योग्य)',
+    'Moderate (interferes with routine)': 'मध्यम (दिनचर्या प्रभावित)',
+    'Severe (unbearable)': 'गंभीर (असहनीय)',
+    'Existing Chronic Conditions': 'पहले से मौजूद दीर्घकालिक बीमारियाँ',
+    'e.g. Hypertension, diabetes': 'उदाहरण: उच्च रक्तचाप, मधुमेह',
+    'Current Medications': 'वर्तमान दवाइयाँ',
+    'e.g. Telma 40, Metformin 500': 'उदाहरण: टेल्मा 40, मेटफॉर्मिन 500',
+    'Known Drug Allergies': 'दवाइयों से ज्ञात एलर्जी',
+    'e.g. No known drug allergies, or Penicillin': 'उदाहरण: कोई ज्ञात एलर्जी नहीं, या पेनिसिलिन',
+    'Save & Proceed to Report Upload': 'सहेजें और रिपोर्ट अपलोड करें',
+    'Saving...': 'सहेजा जा रहा है…',
+    'Step 3: Medical Report & Physical Paper Scan': 'चरण 3: मेडिकल रिपोर्ट और कागज़ी रिपोर्ट स्कैन',
+    'Take Photo of Report': 'रिपोर्ट की तस्वीर लें',
+    'Upload Existing File': 'मौजूदा फ़ाइल अपलोड करें',
+    'Photograph paper prescriptions, lab printouts, or upload existing electronic documents.': 'कागज़ी पर्चे या लैब रिपोर्ट की तस्वीर लें, या मौजूदा डिजिटल दस्तावेज़ अपलोड करें।',
+    'Align paper report page within frame': 'रिपोर्ट के पृष्ठ को फ्रेम के अंदर रखें',
+    'Hold still for best sharpness': 'साफ़ तस्वीर के लिए कैमरा स्थिर रखें',
+    'Cancel': 'रद्द करें',
+    'Capture Page': 'पृष्ठ की तस्वीर लें',
+    'Preview: Page': 'पूर्वावलोकन: पृष्ठ',
+    'Check if the text, tests, and numerical values are clearly legible before uploading.': 'अपलोड करने से पहले जाँचें कि पाठ, जाँच और संख्याएँ साफ़ दिखाई दे रही हैं।',
+    'Retake Photo': 'फिर से तस्वीर लें',
+    'Uploading & Processing...': 'अपलोड और प्रक्रिया हो रही है…',
+    'Upload Page': 'पृष्ठ अपलोड करें',
+    'Photograph Paper Report Page': 'कागज़ी रिपोर्ट के पृष्ठ की तस्वीर लें',
+    'Position your phone camera over the paper lab report or prescription to extract lab findings.': 'जाँच के परिणाम पढ़ने के लिए फ़ोन कैमरे को कागज़ी लैब रिपोर्ट या पर्चे के ऊपर रखें।',
+    'Launch Camera Viewfinder': 'कैमरा खोलें',
+    'Use Device Camera App': 'डिवाइस का कैमरा उपयोग करें',
+    'Select Medical Report Document': 'मेडिकल रिपोर्ट चुनें',
+    'PDF, JPG, JPEG, PNG (Single or Multi-page documents up to 15MB)': 'PDF, JPG, JPEG, PNG (एक या कई पृष्ठों के दस्तावेज़, अधिकतम 15MB)',
+    'Browse Device Files': 'डिवाइस की फ़ाइलें चुनें',
+    'Document Pages Attached': 'दस्तावेज़ के पृष्ठ जोड़े गए',
+    'lab results extracted': 'लैब परिणाम निकाले गए',
+    'Photograph Page': 'पृष्ठ की तस्वीर लें',
+    'Visit reason translation is unavailable. Please try again or enter the reason in English.': 'आने के कारण का अनुवाद उपलब्ध नहीं है। फिर से प्रयास करें या कारण अंग्रेज़ी में लिखें।',
+    'Could not summarize the description.': 'विवरण का सारांश नहीं बन सका।',
+    'Finish Check-in': 'चेक-इन पूरा करें',
+    'Check-in submitted': 'चेक-इन जमा हो गया',
+    'Your intake and attached reports are ready for the care team. Please wait in the OPD lounge until your token is called.': 'आपकी जानकारी और रिपोर्ट देखभाल टीम के लिए तैयार हैं। टोकन बुलाए जाने तक ओपीडी प्रतीक्षालय में रहें।',
+    'Start another check-in': 'एक और चेक-इन शुरू करें',
+  },
+  kn: {
+    'Patient OPD Check-In': 'ರೋಗಿ OPD ಚೆಕ್-ಇನ್',
+    'Smart Clinical Chatbot & Report Analysis': 'ಸ್ಮಾರ್ಟ್ ಕ್ಲಿನಿಕಲ್ ಚಾಟ್‌ಬಾಟ್ ಮತ್ತು ವರದಿ ವಿಶ್ಲೇಷಣೆ',
+    '🌐 Language:': '🌐 ಭಾಷೆ:',
+    '1. Register / Check-in': '1. ನೋಂದಣಿ / ಚೆಕ್-ಇನ್',
+    '2. Intake Questions': '2. ಆರೋಗ್ಯ ಪ್ರಶ್ನೆಗಳು',
+    '3. Reports & Summary': '3. ವರದಿಗಳು ಮತ್ತು ಸಾರಾಂಶ',
+    'Registration Successful!': 'ನೋಂದಣಿ ಯಶಸ್ವಿಯಾಗಿದೆ!',
+    'Your Permanent Patient ID (MRN) has been assigned:': 'ನಿಮ್ಮ ಶಾಶ್ವತ ರೋಗಿ ID (MRN) ನೀಡಲಾಗಿದೆ:',
+    'Copy Patient ID': 'ರೋಗಿ ID ನಕಲಿಸಿ',
+    'Copied!': 'ನಕಲಿಸಲಾಗಿದೆ!',
+    'Please save this ID!': 'ದಯವಿಟ್ಟು ಈ ID ಅನ್ನು ಸುರಕ್ಷಿತವಾಗಿ ಇಡಿ!',
+    'Continue to Clinical Intake Questions': 'ಆರೋಗ್ಯ ಪ್ರಶ್ನೆಗಳಿಗೆ ಮುಂದುವರಿಯಿರಿ',
+    'A. New Patient Registration': 'A. ಹೊಸ ರೋಗಿ ನೋಂದಣಿ',
+    'B. Returning Patient Check-in': 'B. ಹಿಂದಿರುಗುವ ರೋಗಿ ಚೆಕ್-ಇನ್',
+    'New Patient Registration': 'ಹೊಸ ರೋಗಿ ನೋಂದಣಿ',
+    'Returning Patient Quick Check-in': 'ಹಿಂದಿರುಗುವ ರೋಗಿಯ ತ್ವರಿತ ಚೆಕ್-ಇನ್',
+    'Mobile Phone Number (10 digits) *': 'ಮೊಬೈಲ್ ಸಂಖ್ಯೆ (10 ಅಂಕಿಗಳು) *',
+    'Full Name *': 'ಪೂರ್ಣ ಹೆಸರು *',
+    'Age *': 'ವಯಸ್ಸು *',
+    'Gender *': 'ಲಿಂಗ *',
+    'Select gender': 'ಲಿಂಗ ಆಯ್ಕೆಮಾಡಿ',
+    'Male': 'ಪುರುಷ',
+    'Female': 'ಮಹಿಳೆ',
+    'Other': 'ಇತರೆ',
+    'Registering...': 'ನೋಂದಣಿಯಾಗುತ್ತಿದೆ…',
+    'Generate Patient ID & Issue OPD Token': 'ರೋಗಿ ID ರಚಿಸಿ ಮತ್ತು OPD ಟೋಕನ್ ನೀಡಿ',
+    'Permanent Patient ID (MRN) *': 'ಶಾಶ್ವತ ರೋಗಿ ID (MRN) *',
+    'Registered Mobile Number (Identity Verification) *': 'ನೋಂದಾಯಿತ ಮೊಬೈಲ್ ಸಂಖ್ಯೆ (ಗುರುತು ಪರಿಶೀಲನೆ) *',
+    'Verifying Identity...': 'ಗುರುತು ಪರಿಶೀಲಿಸಲಾಗುತ್ತಿದೆ…',
+    'Verify & Continue to Intake Questions': 'ಪರಿಶೀಲಿಸಿ ಮತ್ತು ಆರೋಗ್ಯ ಪ್ರಶ್ನೆಗಳಿಗೆ ಮುಂದುವರಿಯಿರಿ',
+    'Step 2: Clinical Intake Questionnaire': 'ಹಂತ 2: ಆರೋಗ್ಯ ಪ್ರಶ್ನಾವಳಿ',
+    'Standard Intake Form': 'ಸಾಮಾನ್ಯ ಮಾಹಿತಿ ಫಾರ್ಮ್',
+    'Switch to Chatbot': 'ಚಾಟ್‌ಬಾಟ್‌ಗೆ ಬದಲಿಸಿ',
+    'Describe why you came to the hospital': 'ನೀವು ಆಸ್ಪತ್ರೆಗೆ ಬಂದ ಕಾರಣವನ್ನು ವಿವರಿಸಿ',
+    'Type or speak in your preferred language.': 'ನಿಮ್ಮ ಆಯ್ಕೆಯ ಭಾಷೆಯಲ್ಲಿ ಟೈಪ್ ಮಾಡಿ ಅಥವಾ ಮಾತನಾಡಿ.',
+    'Microphone language': 'ಮೈಕ್ರೊಫೋನ್ ಭಾಷೆ',
+    'Your browser may use an online speech service. Review the text before continuing.': 'ನಿಮ್ಮ ಬ್ರೌಸರ್ ಆನ್‌ಲೈನ್ ಧ್ವನಿ ಸೇವೆಯನ್ನು ಬಳಸಬಹುದು. ಮುಂದುವರಿಯುವ ಮೊದಲು ಪಠ್ಯ ಪರಿಶೀಲಿಸಿ.',
+    'Fill in English visit reason': 'ಭೇಟಿಯ ಕಾರಣವನ್ನು ಇಂಗ್ಲಿಷ್‌ನಲ್ಲಿ ಬರೆಯಿರಿ',
+    'Creating summary…': 'ಇಂಗ್ಲಿಷ್ ಸಾರಾಂಶ ರಚಿಸಲಾಗುತ್ತಿದೆ…',
+    'This sends your description to Google Gemini to create the English summary.': 'ಇಂಗ್ಲಿಷ್ ಸಾರಾಂಶಕ್ಕಾಗಿ ನಿಮ್ಮ ವಿವರಣೆಯನ್ನು Google Gemini ಗೆ ಕಳುಹಿಸಲಾಗುತ್ತದೆ.',
+    'Reason for your hospital visit (English) *': 'ಆಸ್ಪತ್ರೆಗೆ ಬಂದ ಕಾರಣ (ಇಂಗ್ಲಿಷ್‌ನಲ್ಲಿ) *',
+    'Use the summary button above or enter a short reason here.': 'ಮೇಲಿನ ಬಟನ್ ಬಳಸಿ ಅಥವಾ ಇಲ್ಲಿ ಇಂಗ್ಲಿಷ್‌ನಲ್ಲಿ ಚಿಕ್ಕ ಕಾರಣ ಬರೆಯಿರಿ.',
+    'Visit reason filled in. Review it before continuing.': 'ಭೇಟಿಯ ಕಾರಣವನ್ನು ತುಂಬಲಾಗಿದೆ. ಮುಂದುವರಿಯುವ ಮೊದಲು ಪರಿಶೀಲಿಸಿ.',
+    'Optional follow-up questions': 'ಐಚ್ಛಿಕ ಅನುಸರಣಾ ಪ್ರಶ್ನೆಗಳು',
+    'Duration *': 'ಅವಧಿ *',
+    'Select duration': 'ಅವಧಿ ಆಯ್ಕೆಮಾಡಿ',
+    '1 to 3 days': '1 ರಿಂದ 3 ದಿನಗಳು',
+    '4 to 7 days': '4 ರಿಂದ 7 ದಿನಗಳು',
+    '1 to 2 weeks': '1 ರಿಂದ 2 ವಾರಗಳು',
+    'More than 2 weeks': '2 ವಾರಗಳಿಗಿಂತ ಹೆಚ್ಚು',
+    'Severity *': 'ತೀವ್ರತೆ *',
+    'Select severity': 'ತೀವ್ರತೆ ಆಯ್ಕೆಮಾಡಿ',
+    'Mild (manageable)': 'ಸೌಮ್ಯ (ನಿಭಾಯಿಸಬಹುದಾದ)',
+    'Moderate (interferes with routine)': 'ಮಧ್ಯಮ (ದಿನಚರ್ಯೆಗೆ ಅಡ್ಡಿ)',
+    'Severe (unbearable)': 'ತೀವ್ರ (ಸಹಿಸಲಾಗದು)',
+    'Existing Chronic Conditions': 'ಈಗಾಗಲೇ ಇರುವ ದೀರ್ಘಕಾಲದ ಕಾಯಿಲೆಗಳು',
+    'e.g. Hypertension, diabetes': 'ಉದಾ: ಅಧಿಕ ರಕ್ತದೊತ್ತಡ, ಮಧುಮೇಹ',
+    'Current Medications': 'ಪ್ರಸ್ತುತ ಔಷಧಿಗಳು',
+    'e.g. Telma 40, Metformin 500': 'ಉದಾ: ಟೆಲ್ಮಾ 40, ಮೆಟ್‌ಫಾರ್ಮಿನ್ 500',
+    'Known Drug Allergies': 'ತಿಳಿದಿರುವ ಔಷಧಿ ಅಲರ್ಜಿಗಳು',
+    'e.g. No known drug allergies, or Penicillin': 'ಉದಾ: ತಿಳಿದಿರುವ ಅಲರ್ಜಿ ಇಲ್ಲ, ಅಥವಾ ಪೆನಿಸಿಲಿನ್',
+    'Less than 1 day': '1 ದಿನಕ್ಕಿಂತ ಕಡಿಮೆ',
+    'Save & Proceed to Report Upload': 'ಉಳಿಸಿ ಮತ್ತು ವರದಿ ಅಪ್‌ಲೋಡ್ ಮಾಡಿ',
+    'Saving...': 'ಉಳಿಸಲಾಗುತ್ತಿದೆ…',
+    'Step 3: Medical Report & Physical Paper Scan': 'ಹಂತ 3: ವೈದ್ಯಕೀಯ ವರದಿ ಮತ್ತು ಕಾಗದದ ವರದಿ ಸ್ಕ್ಯಾನ್',
+    'Take Photo of Report': 'ವರದಿಯ ಫೋಟೋ ತೆಗೆಯಿರಿ',
+    'Upload Existing File': 'ಇರುವ ಫೈಲ್ ಅಪ್‌ಲೋಡ್ ಮಾಡಿ',
+    'Photograph paper prescriptions, lab printouts, or upload existing electronic documents.': 'ಕಾಗದದ ಪ್ರಿಸ್ಕ್ರಿಪ್ಶನ್ ಅಥವಾ ಲ್ಯಾಬ್ ವರದಿಯ ಫೋಟೋ ತೆಗೆದುಕೊಳ್ಳಿ, ಅಥವಾ ಡಿಜಿಟಲ್ ದಾಖಲೆ ಅಪ್‌ಲೋಡ್ ಮಾಡಿ.',
+    'Align paper report page within frame': 'ವರದಿ ಪುಟವನ್ನು ಚೌಕಟ್ಟಿನೊಳಗೆ ಇರಿಸಿ',
+    'Hold still for best sharpness': 'ಸ್ಪಷ್ಟ ಚಿತ್ರಕ್ಕಾಗಿ ಕ್ಯಾಮೆರಾವನ್ನು ಸ್ಥಿರವಾಗಿ ಹಿಡಿಯಿರಿ',
+    'Cancel': 'ರದ್ದುಮಾಡಿ',
+    'Capture Page': 'ಪುಟದ ಚಿತ್ರ ತೆಗೆಯಿರಿ',
+    'Preview: Page': 'ಮುನ್ನೋಟ: ಪುಟ',
+    'Check if the text, tests, and numerical values are clearly legible before uploading.': 'ಅಪ್‌ಲೋಡ್ ಮಾಡುವ ಮೊದಲು ಪಠ್ಯ, ಪರೀಕ್ಷೆಗಳು ಮತ್ತು ಸಂಖ್ಯೆಗಳು ಸ್ಪಷ್ಟವಾಗಿವೆಯೇ ಪರಿಶೀಲಿಸಿ.',
+    'Retake Photo': 'ಮತ್ತೆ ಫೋಟೋ ತೆಗೆಯಿರಿ',
+    'Uploading & Processing...': 'ಅಪ್‌ಲೋಡ್ ಮತ್ತು ಪ್ರಕ್ರಿಯೆ ನಡೆಯುತ್ತಿದೆ…',
+    'Upload Page': 'ಪುಟವನ್ನು ಅಪ್‌ಲೋಡ್ ಮಾಡಿ',
+    'Photograph Paper Report Page': 'ಕಾಗದದ ವರದಿ ಪುಟದ ಫೋಟೋ ತೆಗೆಯಿರಿ',
+    'Position your phone camera over the paper lab report or prescription to extract lab findings.': 'ಲ್ಯಾಬ್ ಫಲಿತಾಂಶಗಳನ್ನು ಓದಲು ಫೋನ್ ಕ್ಯಾಮೆರಾವನ್ನು ಕಾಗದದ ವರದಿ ಅಥವಾ ಪ್ರಿಸ್ಕ್ರಿಪ್ಶನ್ ಮೇಲೆ ಇರಿಸಿ.',
+    'Launch Camera Viewfinder': 'ಕ್ಯಾಮೆರಾ ತೆರೆಯಿರಿ',
+    'Use Device Camera App': 'ಸಾಧನದ ಕ್ಯಾಮೆರಾ ಬಳಸಿ',
+    'Select Medical Report Document': 'ವೈದ್ಯಕೀಯ ವರದಿಯನ್ನು ಆಯ್ಕೆಮಾಡಿ',
+    'PDF, JPG, JPEG, PNG (Single or Multi-page documents up to 15MB)': 'PDF, JPG, JPEG, PNG (ಒಂದು ಅಥವಾ ಹಲವು ಪುಟಗಳ ದಾಖಲೆ, ಗರಿಷ್ಠ 15MB)',
+    'Browse Device Files': 'ಸಾಧನದ ಫೈಲ್‌ಗಳನ್ನು ಆಯ್ಕೆಮಾಡಿ',
+    'Document Pages Attached': 'ದಾಖಲೆಯ ಪುಟಗಳನ್ನು ಸೇರಿಸಲಾಗಿದೆ',
+    'lab results extracted': 'ಲ್ಯಾಬ್ ಫಲಿತಾಂಶಗಳನ್ನು ಹೊರತೆಗೆದಿದೆ',
+    'Photograph Page': 'ಪುಟದ ಫೋಟೋ ತೆಗೆಯಿರಿ',
+    'Visit reason translation is unavailable. Please try again or enter the reason in English.': 'ಭೇಟಿಯ ಕಾರಣದ ಅನುವಾದ ಲಭ್ಯವಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ ಅಥವಾ ಕಾರಣವನ್ನು ಇಂಗ್ಲಿಷ್‌ನಲ್ಲಿ ನಮೂದಿಸಿ.',
+    'Could not summarize the description.': 'ವಿವರಣೆಯ ಸಾರಾಂಶ ಮಾಡಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ.',
+    'Finish Check-in': 'ಚೆಕ್-ಇನ್ ಪೂರ್ಣಗೊಳಿಸಿ',
+    'Check-in submitted': 'ಚೆಕ್-ಇನ್ ಸಲ್ಲಿಸಲಾಗಿದೆ',
+    'Your intake and attached reports are ready for the care team. Please wait in the OPD lounge until your token is called.': 'ನಿಮ್ಮ ಮಾಹಿತಿ ಮತ್ತು ವರದಿಗಳು ಆರೈಕೆ ತಂಡಕ್ಕೆ ಸಿದ್ಧವಾಗಿವೆ. ನಿಮ್ಮ ಟೋಕನ್ ಕರೆಯುವವರೆಗೆ OPD ಕಾಯುವ ಸ್ಥಳದಲ್ಲಿ ನಿರೀಕ್ಷಿಸಿ.',
+    'Start another check-in': 'ಮತ್ತೊಂದು ಚೆಕ್-ಇನ್ ಪ್ರಾರಂಭಿಸಿ',
+  },
+};
+
 const loadPatientFlow = () => {
   try { return JSON.parse(sessionStorage.getItem(FLOW_KEY) || 'null'); } catch { return null; }
 };
@@ -75,6 +268,7 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
       return 'en';
     }
   });
+  const tr = (text) => PATIENT_UI_TRANSLATIONS[selectedLanguage]?.[text] || text;
 
   // Sync selectedLanguage -> dictationLanguage & localStorage
   useEffect(() => {
@@ -454,7 +648,9 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
       if (!symptoms.trim()) setSymptoms(description);
       setReasonSummaryMessage('Visit reason filled in. Review it before continuing.');
     } catch (error) {
-      setReasonSummaryMessage(error.message || 'Could not summarize the description.');
+      setReasonSummaryMessage(selectedLanguage === 'en'
+        ? (error.message || 'Could not summarize the description.')
+        : 'Visit reason translation is unavailable. Please try again or enter the reason in English.');
     } finally {
       setSummarizingReason(false);
     }
@@ -536,12 +732,12 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
             <div style={{ fontWeight: 800, fontSize: '1rem', color: '#0f172a' }}>
               {selectedLanguage === 'hi' ? 'मरीज सेवा एवं चेक-इन' :
                selectedLanguage === 'kn' ? 'ರೋಗಿ ಸೇವೆ ಮತ್ತು ಚೆಕ್-ಇನ್' :
-               'Patient OPD Check-In'}
+               tr('Patient OPD Check-In')}
             </div>
             <div style={{ fontSize: '0.78rem', color: '#64748b' }}>
               {selectedLanguage === 'hi' ? 'स्मार्ट क्लिनिकल चैटबॉट और रिपोर्ट विश्लेषण' :
                selectedLanguage === 'kn' ? 'ಸ್ಮಾರ್ಟ್ ಕ್ಲಿನಿಕಲ್ ಚಾಟ್‌ಬಾಟ್ ಮತ್ತು ವರದಿ ವಿಶ್ಲೇಷಣೆ' :
-               'Smart Clinical Chatbot & Report Analysis'}
+               tr('Smart Clinical Chatbot & Report Analysis')}
             </div>
           </div>
         </div>
@@ -549,7 +745,7 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
         {/* Top-Right Language Selector (English / Hindi / Kannada) */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <span style={{ fontSize: '0.82rem', fontWeight: 700, color: '#334155' }}>
-            🌐 Language:
+            {tr('🌐 Language:')}
           </span>
           <select
             id="top-patient-language-selector"
@@ -579,9 +775,9 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
       {/* Step Pills */}
       <div className="patient-step-pills" style={{ display: 'flex', justifyContent: 'center', gap: '8px', marginBottom: '24px' }}>
         {[
-          { num: 1, label: '1. Register / Check-in' },
-          { num: 2, label: '2. Intake Questions' },
-          { num: 3, label: '3. Reports & Summary' },
+          { num: 1, label: tr('1. Register / Check-in') },
+          { num: 2, label: tr('2. Intake Questions') },
+          { num: 3, label: tr('3. Reports & Summary') },
         ].map((s) => (
           <div
             key={s.num}
@@ -623,10 +819,10 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
               </div>
 
               <h2 style={{ fontSize: '1.35rem', fontWeight: 800, color: '#0f172a', marginBottom: '6px' }}>
-                Registration Successful!
+                {tr('Registration Successful!')}
               </h2>
               <p style={{ color: '#475569', fontSize: '0.92rem', marginBottom: '18px' }}>
-                Your Permanent Patient ID (MRN) has been assigned:
+                {tr('Your Permanent Patient ID (MRN) has been assigned:')}
               </p>
 
               {/* Large MRN Display with Copy Action */}
@@ -662,7 +858,7 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
                   }}
                 >
                   {copiedMRN ? <Check size={16} /> : <Copy size={16} />}
-                  <span>{copiedMRN ? 'Copied!' : 'Copy Patient ID'}</span>
+                  <span>{tr(copiedMRN ? 'Copied!' : 'Copy Patient ID')}</span>
                 </button>
               </div>
 
@@ -677,7 +873,7 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
                 color: '#92400e',
                 textAlign: 'left'
               }}>
-                📌 <strong>Please save this ID!</strong> You will use <strong>{patient?.patient_id}</strong> for future check-ins and to access your medical records without registering again.
+                📌 <strong>{tr('Please save this ID!')}</strong> {selectedLanguage === 'hi' ? 'भविष्य में चेक-इन और मेडिकल रिकॉर्ड देखने के लिए इस आईडी का उपयोग करें।' : selectedLanguage === 'kn' ? 'ಮುಂದಿನ ಚೆಕ್-ಇನ್ ಮತ್ತು ವೈದ್ಯಕೀಯ ದಾಖಲೆಗಳಿಗೆ ಈ ID ಬಳಸಿ.' : 'You will use this ID for future check-ins and to access your medical records without registering again.'} <strong>{patient?.patient_id}</strong>
               </div>
 
               <button
@@ -689,7 +885,7 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
                   setStep(2);
                 }}
               >
-                <span>Continue to Clinical Intake Questions</span>
+                <span>{tr('Continue to Clinical Intake Questions')}</span>
                 <ArrowRight size={18} />
               </button>
             </div>
@@ -726,7 +922,7 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
                   }}
                 >
                   <UserPlus size={18} />
-                  <span>A. New Patient Registration</span>
+                  <span>{tr('A. New Patient Registration')}</span>
                 </button>
 
                 <button
@@ -751,7 +947,7 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
                   }}
                 >
                   <History size={18} />
-                  <span>B. Returning Patient Check-in</span>
+                  <span>{tr('B. Returning Patient Check-in')}</span>
                 </button>
               </div>
 
@@ -835,7 +1031,7 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
                 <div>
                   <div className="card-title">
                     <UserPlus size={20} style={{ color: '#2563eb' }} />
-                    <span>New Patient Registration</span>
+                    <span>{tr('New Patient Registration')}</span>
                   </div>
                   <div className="card-subtitle">
                     First time visiting our hospital? Register your details to receive your permanent Patient ID (MRN) and OPD token.
@@ -843,7 +1039,7 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
 
                   <form onSubmit={(e) => handleRegister(e)}>
                     <div className="form-group">
-                      <label className="form-label">Mobile Phone Number (10 digits) *</label>
+                      <label className="form-label">{tr('Mobile Phone Number (10 digits) *')}</label>
                       <input
                         type="tel"
                         className="form-input"
@@ -855,7 +1051,7 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
                     </div>
 
                     <div className="form-group">
-                      <label className="form-label">Full Name *</label>
+                      <label className="form-label">{tr('Full Name *')}</label>
                       <input
                         type="text"
                         className="form-input"
@@ -868,7 +1064,7 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
 
                     <div className="responsive-two-column" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
                       <div className="form-group">
-                        <label className="form-label">Age *</label>
+                        <label className="form-label">{tr('Age *')}</label>
                         <input
                           type="number"
                           className="form-input"
@@ -882,18 +1078,18 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
                       </div>
 
                       <div className="form-group">
-                        <label className="form-label">Gender *</label>
+                        <label className="form-label">{tr('Gender *')}</label>
                         <select className="form-select" value={gender} onChange={(e) => setGender(e.target.value)} required>
-                          <option value="" disabled>Select gender</option>
-                          <option value="Male">Male</option>
-                          <option value="Female">Female</option>
-                          <option value="Other">Other</option>
+                          <option value="" disabled>{tr('Select gender')}</option>
+                          <option value="Male">{tr('Male')}</option>
+                          <option value="Female">{tr('Female')}</option>
+                          <option value="Other">{tr('Other')}</option>
                         </select>
                       </div>
                     </div>
 
                     <button type="submit" className="btn-primary" style={{ width: '100%', marginTop: '12px' }} disabled={isSubmitting}>
-                      <span>{isSubmitting ? 'Registering...' : 'Generate Patient ID & Issue OPD Token'}</span>
+                      <span>{isSubmitting ? tr('Registering...') : tr('Generate Patient ID & Issue OPD Token')}</span>
                       <ArrowRight size={16} />
                     </button>
                   </form>
@@ -905,7 +1101,7 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
                 <div>
                   <div className="card-title">
                     <History size={20} style={{ color: '#2563eb' }} />
-                    <span>Returning Patient Quick Check-in</span>
+                    <span>{tr('Returning Patient Quick Check-in')}</span>
                   </div>
                   <div className="card-subtitle">
                     Enter your Permanent Patient ID (MRN) and verify your registered mobile number to check in for today's visit.
@@ -928,7 +1124,7 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
 
                   <form onSubmit={handleReturningCheckin}>
                     <div className="form-group">
-                      <label className="form-label">Permanent Patient ID (MRN) *</label>
+                      <label className="form-label">{tr('Permanent Patient ID (MRN) *')}</label>
                       <div style={{ position: 'relative' }}>
                         <input
                           type="text"
@@ -943,7 +1139,7 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
                     </div>
 
                     <div className="form-group">
-                      <label className="form-label">Registered Mobile Number (Identity Verification) *</label>
+                      <label className="form-label">{tr('Registered Mobile Number (Identity Verification) *')}</label>
                       <input
                         type="tel"
                         className="form-input"
@@ -964,7 +1160,7 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
                       disabled={isVerifyingReturning}
                     >
                       <KeyRound size={16} />
-                      <span>{isVerifyingReturning ? 'Verifying Identity...' : 'Verify & Continue to Intake Questions'}</span>
+                      <span>{isVerifyingReturning ? tr('Verifying Identity...') : tr('Verify & Continue to Intake Questions')}</span>
                     </button>
                   </form>
 
@@ -1065,7 +1261,7 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
         <div className="card">
           <div className="card-title" style={{ position: 'relative' }}>
             <ClipboardList size={20} style={{ color: '#2563eb' }} />
-            <span>Step 2: Clinical Intake Questionnaire</span>
+            <span>{tr('Step 2: Clinical Intake Questionnaire')}</span>
             {/* Language selector — top-right of card header */}
             <select
               value={selectedLanguage}
@@ -1100,11 +1296,14 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
             }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 700, fontSize: '0.96rem', marginBottom: '4px' }}>
                 <CheckCircle2 size={18} style={{ color: '#16a34a' }} />
-                <span>Welcome back, {patient?.name}! We found your previous medical records.</span>
+                <span>{selectedLanguage === 'hi' ? `वापसी पर स्वागत है, ${patient?.name}! आपका पिछला मेडिकल रिकॉर्ड मिल गया है।` : selectedLanguage === 'kn' ? `ಮತ್ತೆ ಸ್ವಾಗತ, ${patient?.name}! ನಿಮ್ಮ ಹಿಂದಿನ ವೈದ್ಯಕೀಯ ದಾಖಲೆಗಳು ದೊರೆತಿವೆ.` : `Welcome back, ${patient?.name}! We found your previous medical records.`}</span>
               </div>
               <div>
-                We identified <strong>{pastVisits.length} prior consultation(s)</strong> and past doctor notes on file for MRN <strong>{patient?.patient_id}</strong>.
-                Your known chronic conditions and routine medications have been pre-filled below. Please update if anything has changed.
+                {selectedLanguage === 'hi'
+                  ? <>{pastVisits.length} पिछली परामर्श मुलाक़ातें और डॉक्टर के नोट MRN <strong>{patient?.patient_id}</strong> में मिले। आपकी दर्ज पुरानी बीमारियाँ और नियमित दवाइयाँ नीचे भरी गई हैं। बदलाव हो तो कृपया अपडेट करें।</>
+                  : selectedLanguage === 'kn'
+                    ? <>{pastVisits.length} ಹಿಂದಿನ ಸಮಾಲೋಚನೆಗಳು ಮತ್ತು ವೈದ್ಯರ ಟಿಪ್ಪಣಿಗಳು MRN <strong>{patient?.patient_id}</strong> ನಲ್ಲಿ ದೊರೆತಿವೆ. ದಾಖಲಾದ ಕಾಯಿಲೆಗಳು ಮತ್ತು ಔಷಧಿಗಳನ್ನು ಕೆಳಗೆ ತುಂಬಲಾಗಿದೆ. ಬದಲಾವಣೆಗಳಿದ್ದರೆ ನವೀಕರಿಸಿ.</>
+                    : <>We identified <strong>{pastVisits.length} prior consultation(s)</strong> and past doctor notes on file for MRN <strong>{patient?.patient_id}</strong>. Your known chronic conditions and routine medications have been pre-filled below. Please update if anything has changed.</>}
               </div>
             </div>
           )}
@@ -1140,13 +1339,9 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
                 <CheckCircle2 size={18} color="#16a34a" />
                 <span>
                   <strong>
-                    {selectedLanguage === 'hi' ? 'आपकी जानकारी सहेज ली गई है।' :
-                     selectedLanguage === 'kn' ? 'ನಿಮ್ಮ ಮಾಹಿತಿ ಉಳಿಸಲಾಗಿದೆ.' :
-                     'Your responses have been saved.'}
+                  {selectedLanguage === 'hi' ? 'आपकी जानकारी सहेज ली गई है।' : selectedLanguage === 'kn' ? 'ನಿಮ್ಮ ಮಾಹಿತಿ ಉಳಿಸಲಾಗಿದೆ.' : 'Your responses have been saved.'}
                   </strong>{' '}
-                  {selectedLanguage === 'hi' ? 'रिपोर्ट अपलोड करने के लिए अगला क्लिक करें।' :
-                   selectedLanguage === 'kn' ? 'ವರದಿ ಅಪ್‌ಲೋಡ್ ಮಾಡಲು ಮುಂದೆ ಕ್ಲಿಕ್ ಮಾಡಿ.' :
-                   'Click Next to upload your reports.'}
+                  {selectedLanguage === 'hi' ? 'रिपोर्ट अपलोड करने के लिए अगला बटन दबाएँ।' : selectedLanguage === 'kn' ? 'ವರದಿ ಅಪ್‌ಲೋಡ್ ಮಾಡಲು ಮುಂದೆ ಕ್ಲಿಕ್ ಮಾಡಿ.' : 'Click Next to upload your reports.'}
                 </span>
               </div>
               <div style={{ display: 'flex', gap: 12, justifyContent: 'flex-end' }}>
@@ -1168,7 +1363,7 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
           {intakeMode === 'form' && (
             <form onSubmit={handleSaveIntake}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-                <span style={{ fontSize: '0.88rem', color: '#64748b' }}>Standard Intake Form</span>
+                <span style={{ fontSize: '0.88rem', color: '#64748b' }}>{tr('Standard Intake Form')}</span>
                 <button
                   type="button"
                   onClick={() => setIntakeMode('chat')}
@@ -1180,22 +1375,22 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
                   }}
                 >
                   <MessageCircle size={14} />
-                  <span>Switch to Chatbot</span>
+                  <span>{tr('Switch to Chatbot')}</span>
                 </button>
               </div>
             <div className="form-group">
-              <label className="form-label" htmlFor="visit-description">Describe why you came to the hospital</label>
+              <label className="form-label" htmlFor="visit-description">{tr('Describe why you came to the hospital')}</label>
               <textarea
                 id="visit-description"
                 className="form-textarea"
                 rows={3}
-                placeholder="Type or speak in your preferred language."
+                placeholder={tr('Type or speak in your preferred language.')}
                 value={symptoms}
                 readOnly={summarizingReason}
                 onChange={(e) => setSymptoms(e.target.value)}
               />
               <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
-                <label htmlFor="dictation-language">Microphone language</label>
+                <label htmlFor="dictation-language">{tr('Microphone language')}</label>
                 <select id="dictation-language" value={dictationLanguage}
                   onChange={(event) => setDictationLanguage(event.target.value)}>
                   <option value="en-IN" lang="en">English</option>
@@ -1206,38 +1401,36 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
                 <DictationButton language={dictationLanguage} disabled={summarizingReason} onTranscript={(text) =>
                   setSymptoms((previous) => [previous.trim(), text.trim()].filter(Boolean).join(' '))} />
               </div>
-              <small>Your browser may use an online speech service. Review the text before continuing.</small>
+              <small>{tr('Your browser may use an online speech service. Review the text before continuing.')}</small>
               <div style={{ marginTop: 8 }}>
                 <button type="button" className="btn-primary"
                   disabled={summarizingReason || !(symptoms.trim() || reason.trim()) || !visit?.visit_id || !patientToken}
                   onClick={summarizeReason}>
-                  {summarizingReason ? 'Creating summary?' : 'Fill in English visit reason'}
+                  {summarizingReason ? tr('Creating summary…') : tr('Fill in English visit reason')}
                 </button>
               </div>
-              <small>This sends your description to Google Gemini to create the English summary.</small>
+              <small>{tr('This sends your description to Google Gemini to create the English summary.')}</small>
             </div>
 
             <div className="form-group">
-              <label className="form-label" htmlFor="visit-reason">Reason for your hospital visit (English) *</label>
+              <label className="form-label" htmlFor="visit-reason">{tr('Reason for your hospital visit (English) *')}</label>
               <input
                 id="visit-reason"
                 type="text"
                 className="form-input"
-                placeholder="Use the summary button above or enter a short reason here."
+                placeholder={tr('Use the summary button above or enter a short reason here.')}
                 value={reason}
                 readOnly={summarizingReason}
                 onChange={(e) => setReason(e.target.value)}
                 maxLength={600}
                 required
               />
-              {reasonSummaryMessage && <p role="status">{reasonSummaryMessage}</p>}
+              {reasonSummaryMessage && <p role="status">{tr(reasonSummaryMessage)}</p>}
             </div>
 
             <details className="form-group" open>
               <summary>
-                {selectedLanguage === 'hi' ? 'वैकल्पिक अनुवर्ती प्रश्न (Follow-up questions)' :
-                 selectedLanguage === 'kn' ? 'ಐಚ್ಛಿಕ ಅನುಸರಣಾ ಪ್ರಶ್ನೆಗಳು (Follow-up questions)' :
-                 'Optional follow-up questions'}
+                {tr('Optional follow-up questions')}
               </summary>
               <GuidedIntake
                 reason={reason || symptoms}
@@ -1251,56 +1444,56 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
 
             <div className="responsive-two-column" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
               <div className="form-group">
-                <label className="form-label">Duration *</label>
+                <label className="form-label">{tr('Duration *')}</label>
                 <select className="form-select" value={duration} onChange={(e) => setDuration(e.target.value)} required>
-                  <option value="" disabled>Select duration</option>
-                  <option value="Less than 1 day">Less than 1 day</option>
-                  <option value="1 to 3 days">1 to 3 days</option>
-                  <option value="4 to 7 days">4 to 7 days</option>
-                  <option value="1 to 2 weeks">1 to 2 weeks</option>
-                  <option value="More than 2 weeks">More than 2 weeks</option>
+                  <option value="" disabled>{tr('Select duration')}</option>
+                  <option value="Less than 1 day">{tr('Less than 1 day')}</option>
+                  <option value="1 to 3 days">{tr('1 to 3 days')}</option>
+                  <option value="4 to 7 days">{tr('4 to 7 days')}</option>
+                  <option value="1 to 2 weeks">{tr('1 to 2 weeks')}</option>
+                  <option value="More than 2 weeks">{tr('More than 2 weeks')}</option>
                 </select>
               </div>
 
               <div className="form-group">
-                <label className="form-label">Severity *</label>
+                <label className="form-label">{tr('Severity *')}</label>
                 <select className="form-select" value={severity} onChange={(e) => setSeverity(e.target.value)} required>
-                  <option value="" disabled>Select severity</option>
-                  <option value="Mild (manageable)">Mild (manageable)</option>
-                  <option value="Moderate (interferes with routine)">Moderate (interferes with routine)</option>
-                  <option value="Severe (unbearable)">Severe (unbearable)</option>
+                  <option value="" disabled>{tr('Select severity')}</option>
+                  <option value="Mild (manageable)">{tr('Mild (manageable)')}</option>
+                  <option value="Moderate (interferes with routine)">{tr('Moderate (interferes with routine)')}</option>
+                  <option value="Severe (unbearable)">{tr('Severe (unbearable)')}</option>
                 </select>
               </div>
             </div>
 
             <div className="form-group">
-              <label className="form-label">Existing Chronic Conditions</label>
+              <label className="form-label">{tr('Existing Chronic Conditions')}</label>
               <input
                 type="text"
                 className="form-input"
-                placeholder="e.g. Hypertension, diabetes"
+                placeholder={tr('e.g. Hypertension, diabetes')}
                 value={conditions}
                 onChange={(e) => setConditions(e.target.value)}
               />
             </div>
 
             <div className="form-group">
-              <label className="form-label">Current Medications</label>
+              <label className="form-label">{tr('Current Medications')}</label>
               <input
                 type="text"
                 className="form-input"
-                placeholder="e.g. Telma 40, Metformin 500"
+                placeholder={tr('e.g. Telma 40, Metformin 500')}
                 value={medications}
                 onChange={(e) => setMedications(e.target.value)}
               />
             </div>
 
             <div className="form-group">
-              <label className="form-label">Known Drug Allergies</label>
+              <label className="form-label">{tr('Known Drug Allergies')}</label>
               <input
                 type="text"
                 className="form-input"
-                placeholder="e.g. No known drug allergies, or Penicillin"
+                placeholder={tr('e.g. No known drug allergies, or Penicillin')}
                 value={allergies}
                 onChange={(e) => setAllergies(e.target.value)}
               />
@@ -1308,7 +1501,7 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
 
             {intakeError && <div className="auth-error" role="alert">{intakeError}</div>}
             <button type="submit" className="btn-primary" style={{ width: '100%', marginTop: '12px' }} disabled={isSubmitting}>
-              <span>{isSubmitting ? 'Saving...' : 'Save & Proceed to Report Upload'}</span>
+              <span>{isSubmitting ? tr('Saving...') : tr('Save & Proceed to Report Upload')}</span>
               <ArrowRight size={16} />
             </button>
           </form>
@@ -1322,10 +1515,10 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
           <div className="card" style={{ marginBottom: '24px' }}>
             <div className="card-title">
               <Upload size={20} style={{ color: '#2563eb' }} />
-              <span>Step 3: Medical Report & Physical Paper Scan</span>
+              <span>{tr('Step 3: Medical Report & Physical Paper Scan')}</span>
             </div>
             <div className="card-subtitle">
-              Photograph paper prescriptions, lab printouts, or upload existing electronic documents.
+              {tr('Photograph paper prescriptions, lab printouts, or upload existing electronic documents.')}
             </div>
 
             {/* TWO CLEAR OPTIONS SELECTOR TABS */}
@@ -1361,7 +1554,7 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
                 }}
               >
                 <Camera size={18} />
-                <span>Take Photo of Report</span>
+                <span>{tr('Take Photo of Report')}</span>
               </button>
 
               <button
@@ -1389,7 +1582,7 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
                 }}
               >
                 <Upload size={18} />
-                <span>Upload Existing File</span>
+                <span>{tr('Upload Existing File')}</span>
               </button>
             </div>
 
@@ -1436,10 +1629,10 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
                       padding: '12px'
                     }}>
                       <div style={{ color: '#ffffff', fontSize: '0.8rem', background: 'rgba(0,0,0,0.6)', padding: '4px 8px', borderRadius: '6px', alignSelf: 'flex-start' }}>
-                        Align paper report page within frame
+                        {tr('Align paper report page within frame')}
                       </div>
                       <div style={{ color: '#ffffff', fontSize: '0.75rem', background: 'rgba(0,0,0,0.6)', padding: '4px 8px', borderRadius: '6px', alignSelf: 'center' }}>
-                        Hold still for best sharpness
+                        {tr('Hold still for best sharpness')}
                       </div>
                     </div>
 
@@ -1468,7 +1661,7 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
                           fontSize: '0.84rem'
                         }}
                       >
-                        Cancel
+                        {tr('Cancel')}
                       </button>
 
                       <button
@@ -1490,7 +1683,7 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
                         }}
                       >
                         <Camera size={18} />
-                        <span>Capture Page {uploadedPages.length + 1}</span>
+                        <span>{tr('Capture Page')} {uploadedPages.length + 1}</span>
                       </button>
                     </div>
                   </div>
@@ -1507,10 +1700,10 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
                     textAlign: 'center'
                   }}>
                     <div style={{ fontWeight: 700, color: '#0f172a', marginBottom: '8px', fontSize: '0.94rem' }}>
-                      📸 Preview: Page {uploadedPages.length + 1}
+                      📸 {tr('Preview: Page')} {uploadedPages.length + 1}
                     </div>
                     <div style={{ fontSize: '0.8rem', color: '#64748b', marginBottom: '14px' }}>
-                      Check if the text, tests, and numerical values are clearly legible before uploading.
+                      {tr('Check if the text, tests, and numerical values are clearly legible before uploading.')}
                     </div>
 
                     <div style={{
@@ -1523,7 +1716,7 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
                     }}>
                       <img
                         src={previewUrl}
-                        alt="Captured report preview"
+                        alt={tr('Preview: Page')}
                         style={{ width: '100%', maxHeight: '360px', objectFit: 'contain', display: 'block', background: '#000' }}
                       />
                     </div>
@@ -1537,7 +1730,7 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
                         style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
                       >
                         <RefreshCw size={15} />
-                        <span>Retake Photo</span>
+                        <span>{tr('Retake Photo')}</span>
                       </button>
 
                       <button
@@ -1548,7 +1741,7 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
                         style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
                       >
                         <Upload size={15} />
-                        <span>{isUploading ? 'Uploading & Processing...' : `Upload Page ${uploadedPages.length + 1}`}</span>
+                        <span>{isUploading ? tr('Uploading & Processing...') : `${tr('Upload Page')} ${uploadedPages.length + 1}`}</span>
                       </button>
                     </div>
                   </div>
@@ -1566,10 +1759,10 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
                   }}>
                     <Camera size={38} style={{ color: '#2563eb', margin: '0 auto 10px' }} />
                     <div style={{ fontWeight: 700, fontSize: '1rem', color: '#1e3a8a' }}>
-                      Photograph Paper Report Page {uploadedPages.length + 1}
+                      {tr('Photograph Paper Report Page')} {uploadedPages.length + 1}
                     </div>
                     <div style={{ fontSize: '0.82rem', color: '#3b82f6', maxWidth: '440px', margin: '6px auto 18px' }}>
-                      Position your phone camera over the paper lab report or prescription to extract lab findings.
+                      {tr('Position your phone camera over the paper lab report or prescription to extract lab findings.')}
                     </div>
 
                     <div style={{ display: 'flex', justifyContent: 'center', gap: '12px', flexWrap: 'wrap' }}>
@@ -1580,7 +1773,7 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
                         style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}
                       >
                         <Camera size={16} />
-                        <span>Launch Camera Viewfinder</span>
+                        <span>{tr('Launch Camera Viewfinder')}</span>
                       </button>
 
                       <label
@@ -1588,7 +1781,7 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
                         style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '8px' }}
                       >
                         <ImageIcon size={16} />
-                        <span>Use Device Camera App</span>
+                        <span>{tr('Use Device Camera App')}</span>
                         <input
                           type="file"
                           accept="image/*"
@@ -1632,15 +1825,15 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
               }}>
                 <Upload size={38} style={{ color: '#64748b', margin: '0 auto 10px' }} />
                 <div style={{ fontWeight: 700, fontSize: '1rem', color: '#0f172a' }}>
-                  Select Medical Report Document
+                  {tr('Select Medical Report Document')}
                 </div>
                 <div style={{ fontSize: '0.82rem', color: '#64748b', marginBottom: '18px' }}>
-                  PDF, JPG, JPEG, PNG (Single or Multi-page documents up to 15MB)
+                  {tr('PDF, JPG, JPEG, PNG (Single or Multi-page documents up to 15MB)')}
                 </div>
 
                 <label className="btn-primary" style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
                   <FileText size={16} />
-                  <span>Browse Device Files</span>
+                  <span>{tr('Browse Device Files')}</span>
                   <input
                     type="file"
                     accept=".pdf,.png,.jpg,.jpeg"
@@ -1680,7 +1873,7 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
               }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
                   <div style={{ fontSize: '0.86rem', fontWeight: 700, color: '#0f172a' }}>
-                    📑 Document Pages Attached ({uploadedPages.length})
+                    📑 {tr('Document Pages Attached')} ({uploadedPages.length})
                   </div>
                   <div style={{ fontSize: '0.78rem', color: '#2563eb', fontWeight: 600 }}>
                     Group ID: {groupId.slice(0, 14)}
@@ -1704,11 +1897,11 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                         <CheckCircle2 size={16} style={{ color: '#16a34a' }} />
                         <span style={{ fontWeight: 600, color: '#1e293b' }}>
-                          Page {page.pageNumber}: {page.filename}
+                          {selectedLanguage === 'hi' ? `पृष्ठ ${page.pageNumber}: ${page.filename}` : selectedLanguage === 'kn' ? `ಪುಟ ${page.pageNumber}: ${page.filename}` : `Page ${page.pageNumber}: ${page.filename}`}
                         </span>
                       </div>
                       <div style={{ color: '#64748b', fontSize: '0.8rem' }}>
-                        {page.rowsCount} lab results extracted
+                        {page.rowsCount} {tr('lab results extracted')}
                       </div>
                     </div>
                   ))}
@@ -1737,7 +1930,7 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
                     }}
                   >
                     <Plus size={15} />
-                    <span>Photograph Page {uploadedPages.length + 1}</span>
+                    <span>{tr('Photograph Page')} {uploadedPages.length + 1}</span>
                   </button>
                 </div>
               </div>
@@ -1745,12 +1938,12 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
           </div>
 
           <div style={{ textAlign: 'center', marginTop: '24px' }}>
-            <button type="button" className="btn-success" onClick={() => setStep(4)}><CheckCircle2 size={18} /><span>Finish Check-in</span></button>
+            <button type="button" className="btn-success" onClick={() => setStep(4)}><CheckCircle2 size={18} /><span>{tr('Finish Check-in')}</span></button>
           </div>
         </div>
       )}
 
-      {step === 4 && <div className="card patient-complete-card"><CheckCircle2 size={52} /><span className="eyebrow">Check-in submitted</span><h2>Your token is {visit?.token_number}</h2><p>Your intake and attached reports are ready for the care team. Please wait in the OPD lounge until your token is called.</p><div className="patient-complete-meta"><strong>{patient?.name}</strong><span>MRN {patient?.patient_id}</span></div><button type="button" className="btn-secondary" onClick={() => { sessionStorage.removeItem(FLOW_KEY); window.location.assign('/patient/check-in'); }}>Start another check-in</button></div>}
+      {step === 4 && <div className="card patient-complete-card"><CheckCircle2 size={52} /><span className="eyebrow">{tr('Check-in submitted')}</span><h2>{selectedLanguage === 'hi' ? `आपका टोकन ${visit?.token_number} है` : selectedLanguage === 'kn' ? `ನಿಮ್ಮ ಟೋಕನ್ ${visit?.token_number}` : `Your token is ${visit?.token_number}`}</h2><p>{tr('Your intake and attached reports are ready for the care team. Please wait in the OPD lounge until your token is called.')}</p><div className="patient-complete-meta"><strong>{patient?.name}</strong><span>MRN {patient?.patient_id}</span></div><button type="button" className="btn-secondary" onClick={() => { sessionStorage.removeItem(FLOW_KEY); window.location.assign('/patient/check-in'); }}>{tr('Start another check-in')}</button></div>}
     </div>
   );
 }

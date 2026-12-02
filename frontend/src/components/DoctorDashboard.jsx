@@ -19,6 +19,8 @@ export default function DoctorDashboard({ onOpenPatientRecords, apiFetch = fetch
   const [selectedVisitId, setSelectedVisitId] = useState(null);
   const [visitData, setVisitData] = useState(null);
   const [visitLoading, setVisitLoading] = useState(false);
+  const [visitError, setVisitError] = useState(false);
+  const [detailRetry, setDetailRetry] = useState(0);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
@@ -147,33 +149,6 @@ export default function DoctorDashboard({ onOpenPatientRecords, apiFetch = fetch
       }
     };
   }, [docPreviewUrl]);
-
-  // Format frequency to concise standard medical representation
-  const formatFrequency = (freq) => {
-    if (!freq || freq === 'Not specified') return 'Not specified';
-    const lower = freq.toLowerCase();
-    if (lower.includes('sos') || lower.includes('as needed') || lower.includes('prn')) {
-      return 'SOS (As needed)';
-    }
-    if (lower.includes('tds') || lower.includes('tid') || lower.includes('thrice')) {
-      if (lower.includes('1-1-1')) return 'TDS (1-1-1)';
-      return 'TDS (Three times daily)';
-    }
-    if (lower.includes('bd') || lower.includes('bid') || lower.includes('twice')) {
-      if (lower.includes('1-0-1')) return 'BD (1-0-1)';
-      return 'BD (Twice daily)';
-    }
-    if (lower.includes('od') || lower.includes('qd') || lower.includes('once daily')) {
-      if (lower.includes('1-0-0')) return 'OD (1-0-0)';
-      return 'OD (Once daily)';
-    }
-    if (lower.includes('hs') || lower.includes('bedtime')) {
-      return 'HS (At bedtime)';
-    }
-    const match = freq.match(/(\d+[-–—]\d+[-–—]\d+|\d+[-–—]\d+)/);
-    if (match) return match[1].replace(/[–—]/g, '-');
-    return freq;
-  };
 
   const handleDownloadDoc = () => {
     if (!docPreviewUrl || !viewingDoc) return;
@@ -345,6 +320,7 @@ export default function DoctorDashboard({ onOpenPatientRecords, apiFetch = fetch
 
   // Fetch selected visit details
   useEffect(() => {
+    setVisitError(false);
     if (!selectedVisitId) {
       setVisitData(null);
       setVisitLoading(false);
@@ -392,13 +368,14 @@ export default function DoctorDashboard({ onOpenPatientRecords, apiFetch = fetch
           setClinicalPlan('');
         }
       } catch (err) {
+        if (requestId === detailRequestRef.current) setVisitError(true);
         console.error('Failed to fetch visit details', err);
       } finally {
         if (requestId === detailRequestRef.current) setVisitLoading(false);
       }
     };
     fetchDetails();
-  }, [selectedVisitId]);
+  }, [selectedVisitId, detailRetry]);
 
   useEffect(() => {
     const hasMedicineInput = medications.some(medicine => Object.values(medicine).some(value => String(value || '').trim()));
@@ -633,7 +610,14 @@ export default function DoctorDashboard({ onOpenPatientRecords, apiFetch = fetch
 
       {visitData ? (
         <div className="doctor-consultation-view">
-          <SummaryCard summary={visitData.summary} patient={patient} visit={visitData} symptomExtraction={visitData.symptom_extraction} />
+          {visitError ? (
+            <div className="clinical-brief clinical-brief-empty" role="alert">
+              <strong>Could not load the clinical brief.</strong>
+              <button type="button" className="btn-secondary" onClick={() => setDetailRetry(value => value + 1)}>Retry</button>
+            </div>
+          ) : (
+          <SummaryCard summary={visitData.summary} patient={patient} visit={visitData} symptomExtraction={visitData.symptom_extraction} apiFetch={apiFetch} />
+          )}
         <div className="doctor-layout-grid">
           {/* LEFT / CENTER COLUMN */}
           <div className="doctor-support-column">
@@ -902,7 +886,7 @@ export default function DoctorDashboard({ onOpenPatientRecords, apiFetch = fetch
 
                               {/* 5. Frequency */}
                               <td title={fieldTitle('frequency', med.frequency)} style={{ fontWeight: 600, color: med.frequency && med.frequency !== 'Not specified' ? '#0f172a' : '#94a3b8', fontSize: '0.83rem' }}>
-                                {formatFrequency(med.frequency)}
+                                {med.frequency || 'Not specified'}
                               </td>
 
                               {/* 6. Timing */}

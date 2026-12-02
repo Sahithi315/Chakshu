@@ -1,6 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 
 export function DictationButton({ onTranscript, disabled, language }) {
+  const locale = String(language || '').toLowerCase();
+  const isHindi = locale.startsWith('hi');
+  const isKannada = locale.startsWith('kn');
+  const labels = isHindi
+    ? { stop: 'सुनना बंद करें', start: 'माइक्रोफ़ोन उपयोग करें', error: 'आवाज़ लिखित रूप में नहीं बदली जा सकी। फिर से प्रयास करें या उत्तर टाइप करें।', unavailable: 'इस ब्राउज़र में आवाज़ से लिखना उपलब्ध नहीं है। आप उत्तर टाइप कर सकते हैं।', denied: 'माइक्रोफ़ोन उपलब्ध नहीं है। आप उत्तर टाइप कर सकते हैं।' }
+    : isKannada
+      ? { stop: 'ಆಲಿಸುವುದನ್ನು ನಿಲ್ಲಿಸಿ', start: 'ಮೈಕ್ರೊಫೋನ್ ಬಳಸಿ', error: 'ಮಾತನ್ನು ಬರಹವಾಗಿ ಪರಿವರ್ತಿಸಲಾಗಲಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ ಅಥವಾ ಉತ್ತರವನ್ನು ಟೈಪ್ ಮಾಡಿ.', unavailable: 'ಈ ಬ್ರೌಸರ್‌ನಲ್ಲಿ ಧ್ವನಿ ಇನ್‌ಪುಟ್ ಲಭ್ಯವಿಲ್ಲ. ಉತ್ತರವನ್ನು ಟೈಪ್ ಮಾಡಬಹುದು.', denied: 'ಮೈಕ್ರೊಫೋನ್ ಲಭ್ಯವಿಲ್ಲ. ಉತ್ತರವನ್ನು ಟೈಪ್ ಮಾಡಬಹುದು.' }
+      : { stop: 'Stop listening', start: 'Use microphone', error: 'Could not transcribe your speech. Try again or type your answer.', unavailable: 'Voice input is unavailable in this browser. You can type your answer.', denied: 'Microphone unavailable. You can type your answer.' };
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   const recognition = useRef(null);
   const [listening, setListening] = useState(false);
@@ -23,7 +31,7 @@ export function DictationButton({ onTranscript, disabled, language }) {
     recognition.current = speech;
     speech.lang = language || document.documentElement.lang || 'en-IN';
     speech.onresult = (event) => onTranscript(event.results[0][0].transcript);
-    speech.onerror = () => setError('Could not transcribe your speech. Try again or type your answer.');
+    speech.onerror = () => setError(labels.error);
     speech.onend = () => {
       recognition.current = null;
       setListening(false);
@@ -34,14 +42,14 @@ export function DictationButton({ onTranscript, disabled, language }) {
       setListening(true);
     } catch {
       recognition.current = null;
-      setError('Microphone unavailable. You can type your answer.');
+      setError(labels.denied);
     }
   }
 
-  if (!SpeechRecognition) return <small>Voice input is unavailable in this browser. You can type your answer.</small>;
+  if (!SpeechRecognition) return <small>{labels.unavailable}</small>;
   return <div>
     <button type="button" className="btn-secondary" disabled={disabled} onClick={startOrStop}>
-      {listening ? 'Stop listening' : 'Use microphone'}
+      {listening ? labels.stop : labels.start}
     </button>
     {error && <p role="status">{error}</p>}
   </div>;
@@ -57,6 +65,8 @@ export default function GuidedIntake({ reason, visitId, token, entries, onAnswer
   const request = useRef(null);
 
   const isHi = Boolean(language && language.toLowerCase().startsWith('hi'));
+  const isKn = Boolean(language && language.toLowerCase().startsWith('kn'));
+  const localized = (hindi, kannada, english) => isHi ? hindi : isKn ? kannada : english;
   useEffect(() => () => request.current?.abort(), []);
 
   async function next(answers) {
@@ -73,7 +83,7 @@ export default function GuidedIntake({ reason, visitId, token, entries, onAnswer
           visit_id: visitId,
           reason: reason.trim(),
           consent,
-          language: isHi ? 'hi' : 'en',
+          language: isHi ? 'hi' : isKn ? 'kn' : 'en',
           answers: Object.fromEntries(answers.map(({ id, answer }) => [id, answer])),
         }),
         signal: controller.signal,
@@ -87,7 +97,7 @@ export default function GuidedIntake({ reason, visitId, token, entries, onAnswer
       }
     } catch (failure) {
       if (failure.name !== 'AbortError') {
-        setError(isHi ? 'फॉलो-अप लोड नहीं हो सका। पुनः प्रयास करें या फॉर्म जारी रखें।' : 'Could not load a follow-up. Retry or continue with the form.');
+        setError(localized('फॉलो-अप लोड नहीं हो सका। पुनः प्रयास करें या फॉर्म जारी रखें।', 'ಅನುಸರಣಾ ಪ್ರಶ್ನೆ ಲೋಡ್ ಆಗಲಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ ಅಥವಾ ಫಾರ್ಮ್ ಮುಂದುವರಿಸಿ.', 'Could not load a follow-up. Retry or continue with the form.'));
       }
     } finally {
       if (!controller.signal.aborted) {
@@ -111,11 +121,9 @@ export default function GuidedIntake({ reason, visitId, token, entries, onAnswer
   }
 
   return <fieldset className="form-group" style={{ padding: 16 }}>
-    <legend>{isHi ? 'मार्गदर्शित प्रश्न (Guided Questions)' : 'Guided follow-up questions'}</legend>
+    <legend>{localized('मार्गदर्शित प्रश्न', 'ಮಾರ್ಗದರ್ಶಿತ ಪ್ರಶ್ನೆಗಳು', 'Guided follow-up questions')}</legend>
     <p>
-      {isHi
-        ? 'यह वैकल्पिक प्रश्न आपकी केयर टीम को आपकी स्थिति समझने में मदद करते हैं। यदि आपको आपातकालीन सहायता की आवश्यकता है, तो तुरंत नर्स या स्टाफ को बताएं।'
-        : 'These optional questions help your care team understand what you’re experiencing. If you need urgent help, tell staff now.'}
+      {localized('ये वैकल्पिक प्रश्न आपकी देखभाल टीम को आपकी स्थिति समझने में मदद करते हैं। तुरंत सहायता चाहिए तो नर्स या स्टाफ को बताएँ।', 'ಈ ಐಚ್ಛಿಕ ಪ್ರಶ್ನೆಗಳು ನಿಮ್ಮ ಸ್ಥಿತಿಯನ್ನು ಆರೈಕೆ ತಂಡಕ್ಕೆ ಅರ್ಥಮಾಡಿಕೊಳ್ಳಲು ಸಹಾಯ ಮಾಡುತ್ತವೆ. ತುರ್ತು ಸಹಾಯ ಬೇಕಾದರೆ ಸಿಬ್ಬಂದಿಗೆ ತಿಳಿಸಿ.', 'These optional questions help your care team understand what you’re experiencing. If you need urgent help, tell staff now.')}
     </p>
 
     {/* Urgent warning prompt */}
@@ -129,7 +137,7 @@ export default function GuidedIntake({ reason, visitId, token, entries, onAnswer
         marginBottom: 14,
         fontWeight: 600,
       }}>
-        ⚠️ {question.urgent_notice || (isHi ? 'कृपया तुरंत नर्स या अस्पताल स्टाफ को बताएं।' : 'Please tell the nurse or hospital staff right now.')}
+        ⚠️ {question.urgent_notice || localized('कृपया तुरंत नर्स या अस्पताल स्टाफ को बताएँ।', 'ದಯವಿಟ್ಟು ತಕ್ಷಣ ನರ್ಸ್ ಅಥವಾ ಆಸ್ಪತ್ರೆಯ ಸಿಬ್ಬಂದಿಗೆ ತಿಳಿಸಿ.', 'Please tell the nurse or hospital staff right now.')}
       </div>
     )}
 
@@ -144,16 +152,12 @@ export default function GuidedIntake({ reason, visitId, token, entries, onAnswer
             style={{ marginTop: 3 }}
           />
           <span>
-            {isHi
-              ? 'मैं अनुवर्ती प्रश्नों के चयन हेतु एआई (Google Gemini आदि) के साथ अपनी जानकारी साझा करने की सहमति देता/देती हूँ। (नाम, फोन नंबर या मरीज आईडी शामिल न करें)'
-              : 'I agree to share my visit reason and guided answers with AI services (Google Gemini, etc.) to select follow-up questions. Please leave names, contact details, and patient IDs out of your answers.'}
+            {localized('मैं अनुवर्ती प्रश्न चुनने के लिए अपनी जानकारी एआई सेवाओं (जैसे Google Gemini) के साथ साझा करने की सहमति देता/देती हूँ। उत्तर में नाम, फ़ोन नंबर या मरीज आईडी न लिखें।', 'ಅನುಸರಣಾ ಪ್ರಶ್ನೆಗಳನ್ನು ಆಯ್ಕೆಮಾಡಲು ನನ್ನ ಮಾಹಿತಿಯನ್ನು AI ಸೇವೆಗಳೊಂದಿಗೆ (Google Gemini ಮುಂತಾದವು) ಹಂಚಿಕೊಳ್ಳಲು ಒಪ್ಪುತ್ತೇನೆ. ಉತ್ತರದಲ್ಲಿ ಹೆಸರು, ಫೋನ್ ಸಂಖ್ಯೆ ಅಥವಾ ರೋಗಿ ID ಬರೆಯಬೇಡಿ.', 'I agree to share my visit reason and guided answers with AI services (Google Gemini, etc.) to select follow-up questions. Please leave names, contact details, and patient IDs out of your answers.')}
           </span>
         </label>
         {!consent && (
           <small style={{ color: '#4b5563', display: 'block', marginTop: 4, marginLeft: 24 }}>
-            {isHi
-              ? 'सहमति नहीं दी गई: आपके डिवाइस पर केवल अंतर्निहित (निजी) प्रश्नों का उपयोग किया जाएगा।'
-              : 'Consent declined: Built-in private questions will be used without external AI calls.'}
+            {localized('सहमति नहीं दी गई: केवल डिवाइस पर उपलब्ध प्रश्न उपयोग होंगे; बाहरी एआई सेवा नहीं।', 'ಒಪ್ಪಿಗೆ ನೀಡಿಲ್ಲ: ಸಾಧನದಲ್ಲಿರುವ ಪ್ರಶ್ನೆಗಳನ್ನಷ್ಟೇ ಬಳಸಲಾಗುತ್ತದೆ; ಬಾಹ್ಯ AI ಸೇವೆ ಬಳಸುವುದಿಲ್ಲ.', 'Consent declined: Built-in private questions will be used without external AI calls.')}
           </small>
         )}
       </div>
@@ -171,10 +175,10 @@ export default function GuidedIntake({ reason, visitId, token, entries, onAnswer
         onClick={() => next(entries)}
       >
         {busy
-          ? (isHi ? 'प्रश्न लोड हो रहा है…' : 'Loading question…')
+          ? localized('प्रश्न लोड हो रहा है…', 'ಪ್ರಶ್ನೆ ಲೋಡ್ ಆಗುತ್ತಿದೆ…', 'Loading question…')
           : entries.length
-            ? (isHi ? 'प्रश्न जारी रखें' : 'Continue questions')
-            : (isHi ? 'मार्गदर्शित प्रश्न शुरू करें' : 'Start guided questions')}
+            ? localized('प्रश्न जारी रखें', 'ಪ್ರಶ್ನೆಗಳನ್ನು ಮುಂದುವರಿಸಿ', 'Continue questions')
+            : localized('मार्गदर्शित प्रश्न शुरू करें', 'ಮಾರ್ಗದರ್ಶಿತ ಪ್ರಶ್ನೆಗಳನ್ನು ಪ್ರಾರಂಭಿಸಿ', 'Start guided questions')}
       </button>
     </div>}
 
@@ -184,10 +188,10 @@ export default function GuidedIntake({ reason, visitId, token, entries, onAnswer
         {question.source && (
           <span style={{ fontSize: '0.8rem', color: '#6b7280', marginLeft: 8 }}>
             ({question.source === 'builtin'
-              ? (isHi ? 'अंतर्निहित प्रश्न' : 'Built-in question')
+              ? localized('अंतर्निहित प्रश्न', 'ಅಂತರ್ನಿರ್ಮಿತ ಪ್ರಶ್ನೆ', 'Built-in question')
               : question.source === 'fallback'
-                ? (isHi ? 'सुरक्षित विकल्प' : 'Built-in fallback')
-                : (isHi ? 'एआई सहायक' : question.source)})
+                ? localized('अंतर्निहित विकल्प', 'ಅಂತರ್ನಿರ್ಮಿತ ಪರ್ಯಾಯ', 'Built-in fallback')
+                : (isHi ? 'एआई सहायक' : isKn ? 'AI ಸಹಾಯಕ' : question.source)})
           </span>
         )}
       </label>
@@ -197,13 +201,11 @@ export default function GuidedIntake({ reason, visitId, token, entries, onAnswer
         rows={2}
         maxLength={600}
         value={draft}
-        placeholder={isHi ? 'अपना उत्तर यहाँ लिखें या बोलें...' : 'Type or dictate your answer...'}
+        placeholder={localized('अपना उत्तर यहाँ लिखें या बोलें…', 'ನಿಮ್ಮ ಉತ್ತರವನ್ನು ಇಲ್ಲಿ ಟೈಪ್ ಮಾಡಿ ಅಥವಾ ಹೇಳಿ…', 'Type or dictate your answer...')}
         onChange={(event) => setDraft(event.target.value)}
       />
       <small>
-        {isHi
-          ? 'आपका ब्राउज़र ऑनलाइन वाक् पहचान सेवा का उपयोग कर सकता है। आगे बढ़ने से पहले समीक्षा करें।'
-          : 'Your browser may use an online speech service. Review the transcript before continuing.'}
+        {localized('आपका ब्राउज़र ऑनलाइन वाक् पहचान सेवा का उपयोग कर सकता है। आगे बढ़ने से पहले लिखे पाठ की जाँच करें।', 'ನಿಮ್ಮ ಬ್ರೌಸರ್ ಆನ್‌ಲೈನ್ ಧ್ವನಿ ಗುರುತಿಸುವ ಸೇವೆಯನ್ನು ಬಳಸಬಹುದು. ಮುಂದುವರಿಯುವ ಮೊದಲು ಪಠ್ಯ ಪರಿಶೀಲಿಸಿ.', 'Your browser may use an online speech service. Review the transcript before continuing.')}
       </small>
       <DictationButton
         language={language}
@@ -217,23 +219,21 @@ export default function GuidedIntake({ reason, visitId, token, entries, onAnswer
           disabled={!draft.trim()}
           onClick={() => respond(draft.trim())}
         >
-          {isHi ? 'उत्तर दर्ज करें' : 'Use answer'}
+          {localized('उत्तर इस्तेमाल करें', 'ಉತ್ತರ ಬಳಸಿ', 'Use answer')}
         </button>
         <button
           type="button"
           className="btn-secondary"
           onClick={() => respond('')}
         >
-          {isHi ? 'प्रश्न छोड़ें (Skip)' : 'Skip question'}
+          {localized('प्रश्न छोड़ें', 'ಪ್ರಶ್ನೆ ಬಿಟ್ಟುಬಿಡಿ', 'Skip question')}
         </button>
       </div>
     </div>}
 
     {done && (
       <p role="status" style={{ color: '#166534', fontWeight: 500, marginTop: 8 }}>
-        {isHi
-          ? 'फॉलो-अप प्रश्न पूरे हो गए हैं। केयर टीम को अपने उत्तर भेजने के लिए फॉर्म सेव करें।'
-          : 'Follow-up questions finished. Save the form to send your answers to the care team.'}
+        {localized('अनुवर्ती प्रश्न पूरे हो गए हैं। अपने उत्तर देखभाल टीम को भेजने के लिए फ़ॉर्म सहेजें।', 'ಅನುಸರಣಾ ಪ್ರಶ್ನೆಗಳು ಮುಗಿದಿವೆ. ನಿಮ್ಮ ಉತ್ತರಗಳನ್ನು ಆರೈಕೆ ತಂಡಕ್ಕೆ ಕಳುಹಿಸಲು ಫಾರ್ಮ್ ಉಳಿಸಿ.', 'Follow-up questions finished. Save the form to send your answers to the care team.')}
       </p>
     )}
     {error && <p role="status" style={{ color: '#b91c1c' }}>{error}</p>}

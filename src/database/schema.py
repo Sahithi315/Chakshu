@@ -294,6 +294,24 @@ def init_postgres():
             "error_message TEXT",
         ):
             db.execute("ALTER TABLE reports ADD COLUMN IF NOT EXISTS " + definition)
+        for definition in (
+            "raw_text TEXT",
+            "confidence REAL DEFAULT 0.0",
+            "confidence_level TEXT DEFAULT 'medium'",
+            "is_handwritten INTEGER DEFAULT 0",
+            "page INTEGER DEFAULT 1",
+            "verification_status TEXT DEFAULT 'unverified'",
+            "verified_by TEXT",
+            "verified_at TIMESTAMP",
+            "corrected_data_json TEXT",
+            "medicine_type TEXT DEFAULT 'Not specified'",
+            "quantity TEXT DEFAULT 'Not specified'",
+            "source_region_json TEXT",
+            "field_confidences_json TEXT",
+            "original_ocr_json TEXT",
+        ):
+            db.execute("ALTER TABLE extracted_medications ADD COLUMN IF NOT EXISTS " + definition)
+        db.execute("ALTER TABLE document_findings ADD COLUMN IF NOT EXISTS source_region_json TEXT")
         # These fields are present in hospital databases from earlier Chakshu builds.
         for table, fields in {
             "reports": ("document_type", "extraction_message", "ocr_engine", "processed_at", "raw_text"),

@@ -675,7 +675,7 @@ export default function DoctorDashboard({ onOpenPatientRecords, apiFetch = fetch
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '10px', marginTop: '14px', fontSize: '0.88rem' }}>
                 <div><strong>Comorbidities:</strong> {intake.medical_conditions || 'None declared'}</div>
                 <div><strong>Current Medicines:</strong> {intake.current_medications || 'None declared'}</div>
-                <div><strong>Known Allergies:</strong> <span style={{ color: intake.known_allergies?.toLowerCase().includes('allergy') || intake.known_allergies?.toLowerCase().includes('penicillin') ? '#dc2626' : 'inherit', fontWeight: 600 }}>{intake.known_allergies || 'Not recorded'}</span></div>
+                <div><strong>Known Allergies:</strong> <span style={{ color: intake.known_allergies && !/^(none|none declared|no known allergies|no known drug allergies)$/i.test(intake.known_allergies.trim()) ? '#dc2626' : 'inherit', fontWeight: 600 }}>{intake.known_allergies || 'Not recorded'}</span></div>
               </div>
               </div>
             </details>

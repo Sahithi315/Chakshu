@@ -346,6 +346,91 @@ def _deterministic_next_question(q_index: int, known: dict, language: str = "en"
     return templates[q_index]
 
 
+_DURATION_RE = re.compile(
+    r"\b(?:about\s+|around\s+|for\s+)?(?:\d+\s*(?:-|to)\s*\d+|\d+|a|an|one|two|three|four|five|six|seven|eight|nine|ten)\s*(?:hours?|days?|weeks?|months?|years?)\b",
+    re.IGNORECASE,
+)
+
+
+def _topic_already_answered(topic: str, messages: list) -> bool:
+    patient_text = " ".join(
+        str(message.get("content", "")) for message in messages
+        if message.get("role") == "patient"
+    ).lower()
+    if topic == "duration":
+        return bool(_DURATION_RE.search(patient_text)) or any(
+            term in patient_text for term in ("कब से", "दिनों से", "सप्ताह से", "ವಾರಗಳಿಂದ", "ದಿನಗಳಿಂದ")
+        )
+    if topic == "severity":
+        return any(term in patient_text for term in (
+            "mild", "moderate", "severe", "out of 10", "हल्का", "हल्की", "मध्यम", "गंभीर", "ಸೌಮ್ಯ", "ಮಧ್ಯಮ", "ತೀವ್ರ"
+        ))
+    if topic == "allergy":
+        return any(term in patient_text for term in ("allerg", "एलर्जी", "ಅಲರ್ಜಿ"))
+    if topic == "medication":
+        return any(term in patient_text for term in ("medicine", "medication", "दवा", "ಔಷಧ"))
+    if topic == "progression":
+        return any(term in patient_text for term in ("better", "worse", "same", "improv", "बढ़", "कम हो", "वैसा", "ಹೆಚ್ಚ", "ಕಡಿಮ"))
+    if topic == "other_symptoms":
+        return any(term in patient_text for term in (
+            "no other symptoms", "no additional symptoms", "nothing else", "no symptoms", "कोई अन्य लक्षण नहीं", "ಬೇರೆ ಲಕ್ಷಣಗಳಿಲ್ಲ"
+        ))
+    return False
+
+
+def _skip_answered_question(question: Optional[str], q_index: int, messages: list, language: str):
+    """Avoid repeating a follow-up whose answer is already in the patient's words."""
+    if not question:
+        return question
+
+    def topic_for(text):
+        q = text.lower()
+        if any(term in q for term in ("how long", "duration", "कब से", "ಎಷ್ಟು ದಿನ")):
+            return "duration"
+        if any(term in q for term in ("severe", "severity", "गंभीर", "ತೀವ್ರತೆ")):
+            return "severity"
+        if any(term in q for term in ("allerg", "एलर्जी", "ಅಲರ್ಜಿ")):
+            return "allergy"
+        if any(term in q for term in ("medicine", "medication", "दवा", "ಔಷಧ")):
+            return "medication"
+        if any(term in q for term in ("better", "worse", "staying the same", "बढ़", "ಹೆಚ್ಚ")):
+            return "progression"
+        if any(term in q for term in ("other symptoms", "additional symptoms", "any other symptoms", "ಬೇರೆ ಯಾವುದೇ ರೋಗಲಕ್ಷಣ", "अन्य लक्षण")):
+            return "other_symptoms"
+        if any(term in q for term in ("anything else", "anything more", "ಇನ್ನೇನಾದರೂ", "अन्य कोई बात")):
+            return "anything_else"
+        return None
+
+    topic = topic_for(question)
+    answered_topics = set()
+    for index, message in enumerate(messages):
+        if message.get("role") != "assistant":
+            continue
+        prior_topic = topic_for(str(message.get("content", "")))
+        if not prior_topic:
+            continue
+        next_patient = next(
+            (item for item in messages[index + 1:] if item.get("role") == "patient"), None
+        )
+        if next_patient and str(next_patient.get("content", "")).strip():
+            answered_topics.add(prior_topic)
+
+    already_asked = topic in answered_topics if topic else any(
+        message.get("role") == "assistant"
+        and " ".join(str(message.get("content", "")).lower().split()) == " ".join(question.lower().split())
+        and any(item.get("role") == "patient" for item in messages[index + 1:])
+        for index, message in enumerate(messages)
+    )
+    if not already_asked and (not topic or not _topic_already_answered(topic, messages)):
+        return question
+    templates = _QUESTION_TEMPLATES.get(_get_lang_key(language), _QUESTION_TEMPLATES["en"])
+    for candidate in templates[max(q_index, 1):]:
+        candidate_topic = topic_for(candidate)
+        if candidate_topic not in answered_topics and (not candidate_topic or not _topic_already_answered(candidate_topic, messages)):
+            return candidate
+    return None
+
+
 def _get_next_question(session: dict, messages: list, known: dict, language: str = "en") -> tuple:
     """
     Returns (question_text, provider_used).
@@ -410,6 +495,7 @@ def _extract_structured_intake(messages: list, known: dict) -> dict:
 
     prompt = f"Patient intake conversation:\n{conv_text}\n\nExtract the structured intake JSON:"
 
+    parsed = None
     try:
         from src.llm.router import get_router
         router = get_router()
@@ -417,14 +503,22 @@ def _extract_structured_intake(messages: list, known: dict) -> dict:
             result = router.generate(prompt=prompt, system=_EXTRACTION_SYSTEM, max_tokens=300, temperature=0.1)
             if result:
                 parsed = _safe_parse_intake(result.text)
-                if parsed and not _contains_forbidden(json.dumps(parsed)):
-                    return parsed
+                if parsed and _contains_forbidden(json.dumps(parsed)):
+                    parsed = None
     except Exception as e:
         logger.error("[ChatService] Structured extraction LLM failed: %s", e)
 
-    # Deterministic fallback extraction from patient answers
-    patient_texts = [m["content"] for m in messages if m["role"] == "patient"]
-    full_text = " ".join(patient_texts)
+    # Preserve the complete patient narrative and supplement incomplete model
+    # extraction with details directly stated by the patient.
+    patient_texts = [
+        m["content"] for m in messages
+        if m["role"] == "patient"
+        and str(m["content"]).strip().lower() not in {
+            "done", "that's all", "thats all", "nothing else", "no more", "skip", "finish", "submit",
+            "that's all / done", "बस इतना ही / पूर्ण", "इष्टे / मुगियಿತು",
+        }
+    ]
+    full_text = "\n".join(patient_texts)
 
     severity = "unspecified"
     lower = full_text.lower()
@@ -435,24 +529,59 @@ def _extract_structured_intake(messages: list, known: dict) -> dict:
     elif any(w in lower for w in ["mild", "slight", "manageable", "हल्का", "हल्की", "ಸೌಮ್ಯ"]):
         severity = "mild"
 
-    duration = ""
-    dur_match = re.search(r"\b(\d+)\s*(days?|weeks?|months?|years?|hours?)\b", full_text, re.IGNORECASE)
-    if dur_match:
-        duration = dur_match.group(0)
+    duration_matches = list(_DURATION_RE.finditer(full_text))
+    duration = duration_matches[-1].group(0).strip() if duration_matches else ""
+    chief_complaint = str((parsed or {}).get("chief_complaint") or "").strip()
+    if not chief_complaint and patient_texts:
+        first = re.split(r"[.!?\n]", patient_texts[0], maxsplit=1)[0].strip()
+        symptom_match = re.search(
+            r"\b(?:tired(?:ness)?|fatigue|headache|cough|fever|pain|dizziness|nausea|weakness|rash|breathlessness)\b",
+            first, re.IGNORECASE,
+        )
+        chief_complaint = symptom_match.group(0).lower() if symptom_match else first[:120]
+    if not chief_complaint:
+        chief_complaint = "Not specified"
 
-    chief_complaint = patient_texts[0][:200] if patient_texts else "Not specified"
+    allergies = str((parsed or {}).get("allergies") or known.get("allergies") or "").strip()
+    if allergies.lower() in ("unknown", "not sure", "not provided", "not recorded"):
+        allergies = ""
+    if not allergies:
+        allergy_match = re.search(
+            r"(?:allergic\s+to|allergy\s+to|allergies?\s*[:\-])\s*([A-Za-z][A-Za-z0-9 -]{1,50}?)(?=\s*(?:,|\.|;|which|that|and\s+(?:it|i)|$))",
+            full_text, re.IGNORECASE,
+        )
+        if allergy_match:
+            allergen = allergy_match.group(1).strip()
+            reaction = "rash" if re.search(r"rash", full_text, re.IGNORECASE) else ""
+            allergies = f"{allergen} ({reaction})" if reaction else allergen
 
-    return {
+    conditions = str((parsed or {}).get("chronic_conditions") or known.get("chronic_conditions") or "").strip()
+    if not conditions and re.search(r"\bhigh blood pressure\b|\bhypertension\b", full_text, re.IGNORECASE):
+        conditions = "High blood pressure"
+
+    medications = str((parsed or {}).get("medications") or known.get("medications") or "").strip()
+    if not medications and re.search(r"\b(?:take|taking|on)\s+(?:my\s+)?(?:prescribed\s+)?(?:blood pressure\s+)?medication\b", full_text, re.IGNORECASE):
+        medications = "Prescribed medication (name not stated)"
+
+    result = dict(parsed or {})
+    result.update({
         "chief_complaint": chief_complaint,
-        "duration": duration,
-        "severity": severity,
-        "progression": "",
-        "associated_symptoms": "",
-        "denied_symptoms": "",
-        "medicine_adherence": "",
-        "allergies": "",
-        "free_text_notes": full_text[:1000] if len(patient_texts) > 1 else "",
-    }
+        "duration": str((parsed or {}).get("duration") or duration).strip(),
+        "severity": str(
+            (parsed or {}).get("severity")
+            if (parsed or {}).get("severity") and str((parsed or {}).get("severity")).lower() != "unspecified"
+            else severity
+        ).strip() or "unspecified",
+        "progression": str((parsed or {}).get("progression") or "").strip(),
+        "associated_symptoms": str((parsed or {}).get("associated_symptoms") or "").strip(),
+        "denied_symptoms": str((parsed or {}).get("denied_symptoms") or "").strip(),
+        "medicine_adherence": str((parsed or {}).get("medicine_adherence") or "").strip(),
+        "allergies": allergies,
+        "chronic_conditions": conditions,
+        "medications": medications,
+        "free_text_notes": full_text[:6000],
+    })
+    return result
 
 
 # --------------- Public API ---------------
@@ -579,6 +708,7 @@ def handle_chat_message(session_id: str, patient_text: str, language: str = None
     known = _build_known_from_session(session, fields)
 
     question, provider = _get_next_question(session, messages, known, language=lang_key)
+    question = _skip_answered_question(question, q_count, messages, lang_key)
 
     if question is None:
         return _finalize_session(session_id, session)
@@ -586,6 +716,8 @@ def handle_chat_message(session_id: str, patient_text: str, language: str = None
     _save_message(session_id, "assistant", question, is_question=True, provider_used=provider)
     new_q_count = q_count + 1
     _update_session(session_id, question_count=new_q_count, message_count=msg_count + 1)
+    templates = _QUESTION_TEMPLATES.get(lang_key, _QUESTION_TEMPLATES["en"])
+    quick_reply_index = next((i for i, item in enumerate(templates) if item == question), new_q_count - 1)
 
     log_audit("system", "chat_llm_served", session["patient_id"],
               visit_id=session["visit_id"],
@@ -598,7 +730,7 @@ def handle_chat_message(session_id: str, patient_text: str, language: str = None
         "max_questions": MAX_QUESTIONS,
         "done": False,
         "emergency": False,
-        "quick_replies": _quick_replies_for_question(new_q_count - 1, language=lang_key),
+        "quick_replies": _quick_replies_for_question(quick_reply_index, language=lang_key),
     }
 
 
@@ -643,12 +775,12 @@ def _finalize_session(session_id: str, session: dict) -> dict:
             visit_id=visit_id,
             patient_id=patient_id,
             reason_for_visit=structured.get("chief_complaint", ""),
-            symptoms_text=structured.get("chief_complaint", ""),
+            symptoms_text=structured.get("free_text_notes") or structured.get("chief_complaint", ""),
             duration=structured.get("duration", ""),
             severity=structured.get("severity", ""),
             associated_symptoms=structured.get("associated_symptoms", ""),
-            conditions=known.get("chronic_conditions", ""),
-            medications=known.get("medications", ""),
+            conditions=structured.get("chronic_conditions") or known.get("chronic_conditions", ""),
+            medications=structured.get("medications") or known.get("medications", ""),
             allergies=structured.get("allergies") or known.get("allergies", ""),
             history=structured.get("free_text_notes", ""),
             submitted_by="patient_chatbot",

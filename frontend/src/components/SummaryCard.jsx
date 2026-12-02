@@ -25,9 +25,7 @@ export default function SummaryCard({ summary, patient, visit, symptomExtraction
   const reported = summary.patient_reported || {};
   const vitals = visit?.vitals || {};
   const today = card.today || summary.concise_brief || reported.reason_for_visit || 'No chief complaint recorded.';
-  const narrative = reported.symptoms_description && reported.symptoms_description !== today
-    ? reported.symptoms_description
-    : '';
+  const narrative = reported.symptoms_description || '';
   const historyItems = cleanItems(card.relevant_history || reported.chronic_conditions || 'No relevant history recorded.');
   const priorItems = cleanItems(card.same_complaint_before || 'First recorded presentation in this hospital.');
   const checks = cleanItems(card.confirm_in_room || summary.information_gaps || 'Confirm current symptoms and medication history.');
@@ -97,6 +95,7 @@ export default function SummaryCard({ summary, patient, visit, symptomExtraction
             {reportedSymptoms.map((item, index) => <span key={`reported-${index}`} className="clinical-symptom-chip">{item.text}</span>)}
             {deniedSymptoms.map((item, index) => <span key={`denied-${index}`} className="clinical-symptom-chip clinical-symptom-denied">No {item.text}</span>)}
           </div> : <div className="clinical-chief-text">{reported.reason_for_visit || narrative || today}</div>}
+        {narrative && <p className="clinical-patient-narrative"><strong>Patient's words:</strong> {narrative}</p>}
         <div className="clinical-context-chips">
           <span><strong>Duration</strong>{durationText}</span>
           <span><strong>Severity</strong>{severityText}</span>

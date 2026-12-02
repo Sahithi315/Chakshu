@@ -22,7 +22,8 @@ from src.services.patient_service import (
 )
 from src.services.chat_service import (
     start_chat_session, handle_chat_message, _has_emergency, _redact_phi,
-    _safe_parse_intake, MAX_QUESTIONS,
+    _safe_parse_intake, _extract_structured_intake, _skip_answered_question,
+    _QUESTION_TEMPLATES, MAX_QUESTIONS,
 )
 from src.llm.base import LLMResult, RateLimitError
 from src.llm.router import LLMRouter, _circuit_breaker
@@ -87,6 +88,38 @@ class TestChatbot(unittest.TestCase):
         self.assertNotIn("test.user@hospital.org", redacted)
         self.assertIn("[PHONE_REDACTED]", redacted)
         self.assertIn("[EMAIL_REDACTED]", redacted)
+
+    def test_intake_preserves_narrative_and_extracts_allergy_history(self):
+        narrative = (
+            "I have been more tired for about a week. I have high blood pressure and take prescribed medication. "
+            "I am allergic to penicillin, which caused a rash."
+        )
+        messages = [{"role": "patient", "content": narrative}]
+        with patch("src.llm.router.get_router", return_value=None):
+            intake = _extract_structured_intake(messages, {})
+        self.assertEqual(intake["duration"], "about a week")
+        self.assertIn("penicillin", intake["allergies"].lower())
+        self.assertIn("rash", intake["allergies"].lower())
+        self.assertEqual(intake["chronic_conditions"], "High blood pressure")
+        self.assertIn("medication", intake["medications"].lower())
+        self.assertEqual(intake["free_text_notes"], narrative)
+
+    def test_duration_question_is_skipped_when_patient_already_stated_duration(self):
+        question = _QUESTION_TEMPLATES["en"][1]
+        messages = [{"role": "patient", "content": "I have had this for about a week."}]
+        next_question = _skip_answered_question(question, 1, messages, "en")
+        self.assertNotEqual(next_question, question)
+        self.assertIn("severe", next_question.lower())
+
+    def test_chat_does_not_repeat_a_question_after_patient_answers_no(self):
+        repeated = _QUESTION_TEMPLATES["en"][3]
+        messages = [
+            {"role": "assistant", "content": repeated},
+            {"role": "patient", "content": "No other symptoms"},
+        ]
+        next_question = _skip_answered_question(repeated, 3, messages, "en")
+        self.assertIsNotNone(next_question)
+        self.assertNotEqual(next_question, repeated)
 
     def test_never_exceeds_question_cap(self):
         """Chatbot never asks more than MAX_QUESTIONS (hard cap 6)."""

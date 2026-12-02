@@ -243,6 +243,9 @@ def generate_clinical_summary(intake_data, vitals_data=None, extracted_labs=None
         history_bullets.append(conditions)
     if medications and medications.lower() not in ("none declared", "none"):
         history_bullets.append(f"On {medications}")
+    allergies = intake.get("known_allergies", "").strip()
+    if allergies and allergies.lower() not in ("none", "none declared", "no known allergies", "no known drug allergies"):
+        history_bullets.append(f"Allergy: {allergies}")
 
     # Prior diagnostics from current labs or past visit labs
     if labs:

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import {
-  Activity, AlertTriangle, Check, ClipboardCheck, Copy, FlaskConical,
+  Activity, AlertTriangle, Check, Copy, FlaskConical,
   History, Sparkles, UserRound
 } from 'lucide-react';
 
@@ -22,15 +22,20 @@ export default function SummaryCard({ summary, patient, visit, symptomExtraction
   }
 
   const card = summary.single_card || {};
+  const intake = visit?.intake || {};
   const reported = summary.patient_reported || {};
+  const reason = intake.reason_for_visit || reported.reason_for_visit;
+  const symptomDetails = cleanItems([
+    intake.symptoms_text || reported.symptoms_description,
+    intake.associated_symptoms,
+  ]).filter((item, index, items) => item !== reason && !items.some(
+    (other, otherIndex) => otherIndex !== index && (other === item ? otherIndex < index : other.includes(item))
+  ));
   const vitals = visit?.vitals || {};
-  const today = card.today || summary.concise_brief || reported.reason_for_visit || 'No chief complaint recorded.';
-  const narrative = reported.symptoms_description && reported.symptoms_description !== today
-    ? reported.symptoms_description
-    : '';
+  const today = reason || symptomDetails[0] || card.today || 'No chief complaint recorded.';
+  const narrative = symptomDetails.flatMap(item => item.split('\n')).filter(item => item !== reason).join('\n');
   const historyItems = cleanItems(card.relevant_history || reported.chronic_conditions || 'No relevant history recorded.');
   const priorItems = cleanItems(card.same_complaint_before || 'First recorded presentation in this hospital.');
-  const checks = cleanItems(card.confirm_in_room || summary.information_gaps || 'Confirm current symptoms and medication history.');
   const temporal = summary.temporal_reasoning || {};
   const redFlag = card.red_flag;
   const abnormalLabs = summary.lab_evidence?.abnormal_results?.length || 0;
@@ -42,11 +47,13 @@ export default function SummaryCard({ summary, patient, visit, symptomExtraction
   const deniedSymptoms = extractedSymptoms.filter(item => item.negated);
   const extractedDurations = cleanItems((symptomExtraction?.durations || []).map(item => item.text));
   const extractedSeverities = cleanItems((symptomExtraction?.severities || []).map(item => item.text));
-  const durationText = reported.duration && reported.duration !== 'Unspecified'
-    ? reported.duration
+  const duration = intake.duration || reported.duration;
+  const severity = intake.severity || reported.severity;
+  const durationText = duration && duration.toLowerCase() !== 'unspecified'
+    ? duration
     : extractedDurations.join(', ') || 'Not stated';
-  const severityText = reported.severity && reported.severity !== 'Unspecified'
-    ? reported.severity
+  const severityText = severity && severity.toLowerCase() !== 'unspecified'
+    ? severity
     : extractedSeverities.join(', ') || 'Not stated';
 
   const vitalItems = [
@@ -58,13 +65,12 @@ export default function SummaryCard({ summary, patient, visit, symptomExtraction
   ];
 
   const handleCopy = async () => {
-    const text = card.raw_text || [
+    const text = [
       `${patient?.name || 'Patient'} | MRN ${patient?.patient_id || '—'} | ${visit?.token_number || '—'}`,
       `TODAY: ${today}`,
       narrative && `PATIENT WORDS: ${narrative}`,
       redFlag && `FLAGGED RISK: ${redFlag}`,
       `RELEVANT HISTORY:\n${historyItems.map(item => `- ${item}`).join('\n')}`,
-      `VERIFY IN ROOM:\n${checks.map(item => `- ${item}`).join('\n')}`
     ].filter(Boolean).join('\n\n');
     await navigator.clipboard.writeText(text);
     setCopied(true);
@@ -92,11 +98,13 @@ export default function SummaryCard({ summary, patient, visit, symptomExtraction
       </header>
 
       <div className="clinical-chief-complaint">
-        <div className="clinical-section-label">Symptoms</div>
+        <div className="clinical-section-label">Reason for visit</div>
+        <div className="clinical-chief-text">{today}</div>
+        {narrative && narrative !== today && <div className="clinical-chief-text" style={{ whiteSpace: 'pre-line' }}>{narrative}</div>}
         {extractedSymptoms.length > 0 ? <div className="clinical-symptom-chips clinical-symptom-keywords">
             {reportedSymptoms.map((item, index) => <span key={`reported-${index}`} className="clinical-symptom-chip">{item.text}</span>)}
             {deniedSymptoms.map((item, index) => <span key={`denied-${index}`} className="clinical-symptom-chip clinical-symptom-denied">No {item.text}</span>)}
-          </div> : <div className="clinical-chief-text">{reported.reason_for_visit || narrative || today}</div>}
+          </div> : null}
         <div className="clinical-context-chips">
           <span><strong>Duration</strong>{durationText}</span>
           <span><strong>Severity</strong>{severityText}</span>
@@ -131,10 +139,6 @@ export default function SummaryCard({ summary, patient, visit, symptomExtraction
         <section className="clinical-brief-panel">
           <div className="clinical-panel-title"><History size={17} /><span>Relevant context</span></div>
           <ul>{historyItems.slice(0, 4).map((item, index) => <li key={index}>{item}</li>)}</ul>
-        </section>
-        <section className="clinical-brief-panel clinical-check-panel">
-          <div className="clinical-panel-title"><ClipboardCheck size={17} /><span>Verify in room</span></div>
-          <ul>{checks.slice(0, 5).map((item, index) => <li key={index}>{item}</li>)}</ul>
         </section>
       </div>
 

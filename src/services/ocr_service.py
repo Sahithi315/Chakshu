@@ -2851,8 +2851,63 @@ def _merge_handwritten_regimens(medications, handwriting_rows):
             confidences[field] = (candidate.get("field_confidences") or {}).get(field, 0.0)
 
 
+def _isolate_schedule_slots(ink):
+    """Find a single aligned digit-dash-digit-dash-digit sequence."""
+    height, width = ink.shape
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(ink)
+    components = sorted(
+        ((index, x, y, w, h) for index, (x, y, w, h, area) in enumerate(stats)
+         if index and area >= max(10, height * width * 0.0006) and h >= max(3, height * 0.045)),
+        key=lambda item: item[1],
+    )
+    matches = []
+    for offset in range(len(components) - 4):
+        run = components[offset:offset + 5]
+        digits, dashes = run[::2], run[1::2]
+        digit_height = float(np.median([item[4] for item in digits]))
+        digit_centers = [item[2] + item[4] / 2 for item in digits]
+        if digit_height < height * 0.26 or max(digit_centers) - min(digit_centers) > digit_height * 0.45:
+            continue
+        if any(item[4] < digit_height * 0.65 or item[3] > digit_height * 1.3 for item in digits):
+            continue
+        if any(item[4] > digit_height * 0.38 or item[3] < item[4] * 1.35 for item in dashes):
+            continue
+        if any(right[1] < left[1] + left[3] or right[1] - left[1] > digit_height * 1.7
+               for left, right in zip(run, run[1:])):
+            continue
+        x0, y0 = min(item[1] for item in run), min(item[2] for item in run)
+        x1, y1 = max(item[1] + item[3] for item in run), max(item[2] + item[4] for item in run)
+        region = labels[y0:y1, x0:x1]
+        matches.append(np.where(np.isin(region, [item[0] for item in run]), 255, 0).astype(np.uint8))
+    return matches[0] if len(matches) == 1 else None
+
+
 def _read_cropped_schedule(ink):
     """Read a short numeric schedule from its ink box using independent crop sizes."""
+    from src.services.ocr_schedule import predict_cropped_schedule
+
+    isolated = _isolate_schedule_slots(ink)
+    if isolated is not None:
+        candidate = predict_cropped_schedule(isolated)
+        if candidate:
+            confirmed = set()
+            slots = candidate.split("-")
+            for scale, psm in ((1, 7), (0.75, 8)):
+                reduced = cv2.resize(isolated, None, fx=scale, fy=scale, interpolation=cv2.INTER_NEAREST)
+                canvas = cv2.copyMakeBorder(255 - reduced, 20, 20, 20, 20, cv2.BORDER_CONSTANT, value=255)
+                constrained = pytesseract.image_to_string(
+                    canvas, config=f"--psm {psm} -c tessedit_char_whitelist=01-",
+                ).strip()
+                if not re.fullmatch(r"[01]?-[01]?-[01]?", constrained):
+                    continue
+                observed = {index: digit for index, digit in enumerate(constrained.split("-")) if digit}
+                if any(slots[index] != digit for index, digit in observed.items()):
+                    return None
+                confirmed.update(observed)
+                if len(confirmed) == 3:
+                    # Agreement across the three slots is a suggestion for doctor review.
+                    return candidate, 65.0
+
     ys, xs = np.where(ink > 0)
     if not len(xs):
         return None
@@ -2882,13 +2937,17 @@ def _recognize_ink_lines(image):
 
     height, width = image.shape[:2]
     hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
-    ink = cv2.inRange(hsv, (92, 45, 25), (155, 255, 235))
-    method = "blue_ink_line_trocr"
-    if cv2.countNonZero(ink) < height * width * 0.002:
-        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-        local = cv2.GaussianBlur(gray, (0, 0), max(5, width / 120))
-        ink = cv2.compare(cv2.subtract(local, gray), 24, cv2.CMP_GE)
-        method = "dark_ink_line_trocr"
+    blue = cv2.inRange(hsv, (92, 45, 25), (155, 255, 235))
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    local = cv2.GaussianBlur(gray, (0, 0), max(5, width / 120))
+    dark = cv2.compare(cv2.subtract(local, gray), 24, cv2.CMP_GE)
+    warm = cv2.inRange(hsv, (0, 45, 0), (34, 255, 255))
+    dark = cv2.bitwise_and(dark, cv2.bitwise_not(warm))
+    blue_strokes = cv2.countNonZero(cv2.bitwise_and(blue, dark))
+    if blue_strokes >= max(height * width * 0.001, cv2.countNonZero(dark) * 0.35):
+        ink, method = blue, "blue_ink_line_trocr"
+    else:
+        ink, method = dark, "dark_ink_line_trocr"
     ink_ratio = cv2.countNonZero(ink) / (height * width)
     if not 0.002 <= ink_ratio <= 0.18:
         return []
@@ -2897,23 +2956,45 @@ def _recognize_ink_lines(image):
     bands = [
         (int(band[0]), int(band[-1]))
         for band in np.split(active_rows, np.where(np.diff(active_rows) > max(4, height // 300))[0] + 1)
-        if len(band) >= 8
+        if len(band) >= max(8, height // 80)
     ]
-    if not 6 <= len(bands) <= 24:
+    if method == "dark_ink_line_trocr":
+        merged = []
+        for top, bottom in bands:
+            if merged and top - merged[-1][1] <= max(5, height // 100) and bottom - top < height // 30:
+                merged[-1] = (merged[-1][0], bottom)
+            else:
+                merged.append((top, bottom))
+        bands = merged
+    if not 3 <= len(bands) <= 24:
         return []
+    short_dark_note = method == "dark_ink_line_trocr" and len(bands) <= 5
     crops, boxes = [], []
+    padding_y = max(5, height // (28 if short_dark_note else 85))
     for index, (top, bottom) in enumerate(bands):
-        lower = min(height, bottom + max(5, height // 85))
-        upper = max(0, top - max(5, height // 85))
+        lower = min(height, bottom + padding_y)
+        upper = max(0, top - padding_y)
         if index:
             upper = max(upper, (bands[index - 1][1] + top) // 2)
         if index + 1 < len(bands):
             lower = min(lower, (bottom + bands[index + 1][0]) // 2)
-        x = np.where(ink[upper:lower] > 0)[1]
+        band_mask = ink[upper:lower]
+        if short_dark_note:
+            _, labels, stats, _ = cv2.connectedComponentsWithStats(band_mask)
+            ids = np.flatnonzero(
+                (stats[:, cv2.CC_STAT_AREA] >= max(12, height // 24))
+                & (stats[:, cv2.CC_STAT_HEIGHT] >= max(4, height // 120))
+                & (stats[:, cv2.CC_STAT_WIDTH] < width * 0.70)
+            )
+            band_mask[:] = np.where(np.isin(labels, ids[ids > 0]), 255, 0).astype(np.uint8)
+        x = np.where(band_mask > 0)[1]
         if not len(x) or np.ptp(x) < width * 0.035:
             continue
         left, right = max(0, int(x.min()) - 8), min(width, int(x.max()) + 9)
-        crops.append(image[upper:lower, left:right])
+        if short_dark_note:
+            crops.append(255 - band_mask[:, left:right])
+        else:
+            crops.append(image[upper:lower, left:right])
         boxes.append((left, upper, right, lower))
     readings = recognize_lines_trocr(crops)
     if not readings:
@@ -2924,11 +3005,12 @@ def _recognize_ink_lines(image):
         for text, confidence in readings
     )
     groups = []
+    form_names = {name.casefold().replace(" ", "") for name in COMMON_MEDICINE_NAMES}
     current = None
     for (text, confidence), box in zip(readings, boxes):
         text = text.strip()
-        if (current and box[1] - current["boxes"][-1][3] <= height * 0.08
-                and not any(_read_rx_regimen(text)) and re.fullmatch(r"[01OolIl\s.-]{4,16}", text)):
+        if (current and box[1] - current["boxes"][-1][3] <= height * 0.10
+                and not any(_read_rx_regimen(text)) and re.fullmatch(r"[0-9OolIl\s.-]{3,16}", text.strip(' "'))):
             left, top, right, bottom = box
             schedule = _read_cropped_schedule(ink[top:bottom, left:right])
             if schedule:
@@ -2936,26 +3018,36 @@ def _recognize_ink_lines(image):
                 current["lines"].append({"text": candidate, "raw_text": text, "confidence": score})
                 current["boxes"].append(box)
                 continue
+        # A short note often omits both "Rx" and a form such as "tablet".
+        compact_name = re.sub(r"[^A-Za-z ]", "", text).casefold().replace(" ", "")
+        standalone_name = len(readings) <= 5 and compact_name in form_names
         # A formulation followed by a candidate name is an explicit new entry.
-        if confidence >= 60 and re.match(
+        if confidence >= 60 and (standalone_name or re.match(
             r"^(?:[\dIl]\s*[.)]\s*|[-\u2022]\s+)?(?:tab(?:let)?|cap(?:sule)?|syp|syrup|inj)[.\- (]+\s*[A-Za-z]",
             text, re.I,
-        ):
-            current = {"lines": [], "boxes": []}
+        )):
+            current = {"lines": [], "boxes": [], "standalone_name": standalone_name}
             groups.append(current)
         elif not any(_read_rx_regimen(text)):
+            if (current and current["standalone_name"] and box[1] - current["boxes"][-1][3] <= height * 0.10
+                    and (re.search(r"(?:days?|weeks?|months?)\b", text, re.I)
+                         or re.fullmatch(r"[0-9OolIl\s.-]{3,16}", text.strip(' "')))):
+                current["lines"].append({"text": text, "confidence": 0.0})
+                current["boxes"].append(box)
+                continue
             if re.search(r"\b\d+(?:\.\d+)?\s*(?:mg|mcg|ml)\b", text, re.I):
                 return []
             if confidence >= 65 and len(text) >= 8:
                 current = None
             continue
-        elif current is None or box[1] - current["boxes"][-1][3] > height * 0.08:
+        elif current is None or box[1] - current["boxes"][-1][3] > height * 0.10:
             continue
         current["lines"].append({"text": text, "confidence": confidence})
         current["boxes"].append(box)
 
     starts = [group["boxes"][0][0] for group in groups]
-    if len(starts) < (2 if has_rx else 3) or max(starts) - min(starts) > width * 0.22:
+    short_note = len(groups) == 1 and len(readings) <= 5 and len(groups[0]["lines"]) >= 2
+    if not starts or (not short_note and len(starts) < (2 if has_rx else 3)) or max(starts) - min(starts) > width * 0.22:
         return []
     rows = []
     for group in groups:
@@ -3159,10 +3251,12 @@ def process_report_file(file_path: Union[str, Path]) -> Dict[str, Any]:
                 # Retry visually separate pen lines before whole-page OCR.
                 ff_layout = detect_freeform_prescription_layout(str(path))
                 ink_rows = _recognize_ink_lines(cv_raw) if ff_layout else []
-                if ink_rows and all(not row["medicine_name"].startswith("Unclear") for row in ink_rows) and sum(
-                    any(not _missing_regimen_value(row.get(field)) for field in _REGIMEN_FIELDS)
-                    for row in ink_rows
-                ) >= 2:
+                if ink_rows and all(not row["medicine_name"].startswith("Unclear") for row in ink_rows) and (
+                    len(ink_rows) == 1 or sum(
+                        any(not _missing_regimen_value(row.get(field)) for field in _REGIMEN_FIELDS)
+                        for row in ink_rows
+                    ) >= 2
+                ):
                     raw = "\n".join(row["raw_text"] for row in ink_rows)
                     findings = extract_medical_findings(raw, [], ink_rows, "Handwritten Prescription")
                     return {

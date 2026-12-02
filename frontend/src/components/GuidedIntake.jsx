@@ -1,6 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Mic, Square } from 'lucide-react';
 
-export function DictationButton({ onTranscript, disabled, language }) {
+export function DictationButton({
+  onTranscript, onListeningChange, disabled, language,
+  startLabel = 'Use microphone', stopLabel = 'Stop listening', continuous = false,
+}) {
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   const recognition = useRef(null);
   const [listening, setListening] = useState(false);
@@ -22,16 +26,34 @@ export function DictationButton({ onTranscript, disabled, language }) {
     const speech = new SpeechRecognition();
     recognition.current = speech;
     speech.lang = language || document.documentElement.lang || 'en-IN';
-    speech.onresult = (event) => onTranscript(event.results[0][0].transcript);
-    speech.onerror = () => setError('Could not transcribe your speech. Try again or type your answer.');
+    speech.continuous = continuous;
+    const segments = [];
+    let failed = false;
+    speech.onresult = event => {
+      for (let index = event.resultIndex; index < event.results.length; index += 1) {
+        const result = event.results[index];
+        if (result.isFinal) segments[index] = result[0].transcript.trim();
+      }
+    };
+    speech.onerror = event => {
+      failed = true;
+      setError(event.error === 'not-allowed'
+        ? 'Allow microphone access in your browser, then try again.'
+        : 'Could not transcribe your speech. Try again or type your answer.');
+    };
     speech.onend = () => {
       recognition.current = null;
       setListening(false);
+      onListeningChange?.(false);
+      const transcript = segments.filter(Boolean).join(' ');
+      if (!failed && transcript) onTranscript(transcript);
+      else if (!failed) setError('No speech was captured. Try again or type your answer.');
     };
     setError('');
     try {
       speech.start();
       setListening(true);
+      onListeningChange?.(true);
     } catch {
       recognition.current = null;
       setError('Microphone unavailable. You can type your answer.');
@@ -40,8 +62,10 @@ export function DictationButton({ onTranscript, disabled, language }) {
 
   if (!SpeechRecognition) return <small>Voice input is unavailable in this browser. You can type your answer.</small>;
   return <div>
-    <button type="button" className="btn-secondary" disabled={disabled} onClick={startOrStop}>
-      {listening ? 'Stop listening' : 'Use microphone'}
+    <button type="button" className={continuous ? 'btn-primary' : 'btn-secondary'}
+      aria-pressed={listening} disabled={disabled && !listening} onClick={startOrStop}>
+      {listening ? <Square size={16} aria-hidden="true" /> : <Mic size={17} aria-hidden="true" />}
+      {listening ? stopLabel : startLabel}
     </button>
     {error && <p role="status">{error}</p>}
   </div>;

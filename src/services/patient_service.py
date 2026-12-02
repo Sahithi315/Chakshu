@@ -206,12 +206,12 @@ def find_patient_by_id(patient_id, db_path=None):
         return None
 
 
-def register_or_get_patient(phone, name, age=None, gender=None, force_new=False, confirm_existing=False, db_path=None):
+def register_or_get_patient(phone, name, age=None, gender=None, force_new=False, confirm_existing=False, db_path=None, *, conn=None):
     """Register a new patient or retrieve existing patient with phone normalization and name conflict handling."""
     phone_clean = normalize_phone(phone)
     name_clean = name.strip()
 
-    with get_db(db_path) as conn:
+    with get_db(db_path, conn=conn) as conn:
         if getattr(conn, 'is_postgres', False):
             conn.lock(408012)
         existing_records = [
@@ -246,24 +246,23 @@ def register_or_get_patient(phone, name, age=None, gender=None, force_new=False,
 
         # 4. New patient registration (or forced new patient for shared family phone)
         new_pid = generate_patient_id(conn=conn)
-        conn.execute(
+        created = conn.execute(
             """
             INSERT INTO patients (patient_id, phone, name, age, gender)
-            VALUES (?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?) RETURNING *
             """,
             (new_pid, phone_clean, name_clean, int(age) if age else None, gender)
-        )
+        ).fetchone()
         log_audit("system", "patient_registered", new_pid, details=f"New patient: {name_clean} (phone: {phone_clean})", conn=conn)
 
-        created = conn.execute("SELECT * FROM patients WHERE patient_id = ?", (new_pid,)).fetchone()
         return dict(created), True
 
 
-def create_visit(patient_id, allow_duplicate_today=False, db_path=None):
+def create_visit(patient_id, allow_duplicate_today=False, db_path=None, *, conn=None):
     """Create a new hospital visit and assign the next sequential daily token number.
     Reuses today's active waiting visit by default to prevent duplicate visits on page refresh or double-click.
     """
-    with get_db(db_path) as conn:
+    with get_db(db_path, conn=conn) as conn:
         if getattr(conn, 'is_postgres', False):
             conn.lock(408013)
         if not allow_duplicate_today:
@@ -293,29 +292,25 @@ def create_visit(patient_id, allow_duplicate_today=False, db_path=None):
         token_str = f"T-{token_num}"
 
         visit_id = generate_visit_id()
-        conn.execute(
+        visit_row = conn.execute(
             """
             INSERT INTO visits (visit_id, patient_id, token_number, status)
-            VALUES (?, ?, ?, 'waiting')
+            VALUES (?, ?, ?, 'waiting') RETURNING *
             """,
             (visit_id, patient_id, token_str)
-        )
+        ).fetchone()
         log_audit("system", "visit_created", patient_id, visit_id=visit_id, details=f"Issued token {token_str}", conn=conn)
 
-        visit_row = conn.execute("SELECT * FROM visits WHERE visit_id = ?", (visit_id,)).fetchone()
         return dict(visit_row)
 
 
 def get_active_visits(db_path=None, needs_vitals=None):
-    """Retrieve visits, optionally limited to waiting patients without vitals."""
+    """Show each patient's latest live visit in the staff queue."""
     with get_db(db_path) as conn:
-        queue_filter = """WHERE v.status != 'completed'
-          AND v.visit_id NOT LIKE 'NAMCS-%'
-          AND v.patient_id NOT LIKE 'NAMCS-%'
-        """
+        status_filter = "WHERE v.status != 'completed'"
         if needs_vitals is not None:
             completion_check = "NOT EXISTS" if needs_vitals else "EXISTS"
-            queue_filter += f"""
+            status_filter += f"""
               AND {completion_check} (
                   SELECT 1 FROM nurse_queue_completions nqc
                   WHERE nqc.visit_id = v.visit_id
@@ -323,12 +318,21 @@ def get_active_visits(db_path=None, needs_vitals=None):
             """
         rows = conn.execute(
             f"""
+            WITH ranked_visits AS (
+                SELECT v.id, ROW_NUMBER() OVER (
+                    PARTITION BY v.patient_id ORDER BY v.created_at DESC, v.id DESC
+                ) AS visit_rank
+                FROM visits v
+                WHERE v.visit_id NOT LIKE 'NAMCS-%'
+                  AND v.patient_id NOT LIKE 'NAMCS-%'
+            )
             SELECT v.*, p.name as patient_name, p.phone as patient_phone, p.age as patient_age, p.gender as patient_gender
             FROM visits v
             JOIN patients p ON v.patient_id = p.patient_id
-            {queue_filter}
+            JOIN ranked_visits latest ON latest.id = v.id AND latest.visit_rank = 1
+            {status_filter}
             ORDER BY v.created_at DESC, v.id DESC
-            """,
+            """
         ).fetchall()
         return [dict(r) for r in rows]
 
@@ -341,6 +345,8 @@ def sync_unprocessed_reports(visit_id, conn):
     rep_rows = conn.execute("SELECT * FROM reports WHERE visit_id = ?", (visit_id,)).fetchall()
     for r in rep_rows:
         r_dict = dict(r)
+        if r_dict.get("extraction_status") in {"Queued", "Processing"} or r_dict.get("ocr_claimed_at"):
+            continue
         rid = r_dict["report_id"]
 
         has_labs = conn.execute("SELECT 1 FROM extracted_results WHERE report_id = ? LIMIT 1", (rid,)).fetchone()
@@ -443,7 +449,7 @@ def sync_unprocessed_reports(visit_id, conn):
                 )
 
 
-def get_visit_details(visit_id, db_path=None):
+def get_visit_details(visit_id, db_path=None, *, repair_reports=True, full_history=True):
     """Retrieve complete details for a specific visit."""
     with get_db(db_path) as conn:
         v_row = conn.execute(
@@ -465,14 +471,15 @@ def get_visit_details(visit_id, db_path=None):
         vitals_row = conn.execute("SELECT * FROM vitals WHERE visit_id = ?", (visit_id,)).fetchone()
         visit["vitals"] = dict(vitals_row) if vitals_row else None
 
-        conn.execute("SAVEPOINT visit_report_sync")
-        try:
-            sync_unprocessed_reports(visit_id, conn)
-        except Exception as error:
-            conn.execute("ROLLBACK TO SAVEPOINT visit_report_sync")
-            logging.getLogger(__name__).warning("Visit report sync failed (%s)", type(error).__name__)
-        finally:
-            conn.execute("RELEASE SAVEPOINT visit_report_sync")
+        if repair_reports:
+            conn.execute("SAVEPOINT visit_report_sync")
+            try:
+                sync_unprocessed_reports(visit_id, conn)
+            except Exception as error:
+                conn.execute("ROLLBACK TO SAVEPOINT visit_report_sync")
+                logging.getLogger(__name__).warning("Visit report sync failed (%s)", type(error).__name__)
+            finally:
+                conn.execute("RELEASE SAVEPOINT visit_report_sync")
 
         rep_rows = conn.execute("SELECT * FROM reports WHERE visit_id = ? ORDER BY created_at ASC", (visit_id,)).fetchall()
         v_reports = []
@@ -595,8 +602,11 @@ def get_visit_details(visit_id, db_path=None):
             med_list.append(m)
         visit["extracted_medications"] = med_list
 
-    # Attach longitudinal past visits (prior consultations with doctor notes, problems, and labs)
-    past = get_patient_history(visit["patient_id"], exclude_visit_id=visit_id, db_path=db_path)
+        # Attach longitudinal past visits (prior consultations with doctor notes, problems, and labs)
+        past = get_patient_history(
+            visit["patient_id"], exclude_visit_id=visit_id, db_path=db_path,
+            full_details=full_history or not visit.get("summary"), conn=conn,
+        )
     visit["past_visits"] = past
 
     # If summary is missing, generate initial card using demographics, past visits & doctor notes
@@ -625,72 +635,54 @@ def get_visit_details(visit_id, db_path=None):
     return visit
 
 
-def get_patient_history(patient_id, exclude_visit_id=None, db_path=None):
-    """Retrieve all prior visits and medical history for a returning patient."""
-    with get_db(db_path) as conn:
-        query = "SELECT * FROM visits WHERE patient_id = ?"
+def get_patient_history(patient_id, exclude_visit_id=None, db_path=None, *, full_details=True, conn=None, audit=True):
+    """Retrieve prior visits in a fixed number of queries regardless of visit count."""
+    with get_db(db_path, conn=conn) as conn:
+        scope = "SELECT visit_id FROM visits WHERE patient_id = ?"
         params = [patient_id]
         if exclude_visit_id:
-            query += " AND visit_id != ?"
+            scope += " AND visit_id != ?"
             params.append(exclude_visit_id)
-        query += " ORDER BY created_at DESC, id DESC"
+        query = f"SELECT * FROM visits WHERE visit_id IN ({scope}) ORDER BY created_at DESC, id DESC"
+        visits = {row["visit_id"]: dict(row) for row in conn.execute(query, params).fetchall()}
+        if not visits:
+            if audit:
+                log_audit("doctor", "view_patient_history", patient_id, details="Retrieved longitudinal history", conn=conn)
+            return []
 
-        visits = [dict(r) for r in conn.execute(query, params).fetchall()]
-        for v in visits:
-            vid = v["visit_id"]
-            intake = conn.execute("SELECT * FROM intakes WHERE visit_id = ?", (vid,)).fetchone()
-            v["intake"] = dict(intake) if intake else None
+        tables = [("intakes", "intake"), ("vitals", "vitals")]
+        if full_details:
+            tables.extend([("doctor_notes", "doctor_notes"), ("summaries", "summary")])
+        for table, key in tables:
+            for visit in visits.values():
+                visit[key] = None
+            for row in conn.execute(f"SELECT * FROM {table} WHERE visit_id IN ({scope})", params).fetchall():
+                if key != "summary":
+                    visits[row["visit_id"]][key] = dict(row)
+                elif row["summary_json"]:
+                    try:
+                        visits[row["visit_id"]][key] = json.loads(row["summary_json"])
+                    except (TypeError, ValueError):
+                        pass
 
-            vitals = conn.execute("SELECT * FROM vitals WHERE visit_id = ?", (vid,)).fetchone()
-            v["vitals"] = dict(vitals) if vitals else None
+        if full_details:
+            for key in ("reports", "extracted_results", "extracted_medications", "document_findings"):
+                for visit in visits.values():
+                    visit[key] = []
+                if key == "reports":
+                    query = f"SELECT * FROM reports WHERE visit_id IN ({scope}) ORDER BY created_at ASC"
+                else:
+                    query = f"""
+                        SELECT evidence.*, r.filename AS source_document
+                        FROM {key} evidence LEFT JOIN reports r ON evidence.report_id = r.report_id
+                        WHERE evidence.visit_id IN ({scope}) ORDER BY evidence.id ASC
+                    """
+                for row in conn.execute(query, params).fetchall():
+                    visits[row["visit_id"]][key].append(dict(row))
 
-            notes = conn.execute("SELECT * FROM doctor_notes WHERE visit_id = ?", (vid,)).fetchone()
-            v["doctor_notes"] = dict(notes) if notes else None
-
-            rep_rows = conn.execute("SELECT * FROM reports WHERE visit_id = ? ORDER BY created_at ASC", (vid,)).fetchall()
-            v["reports"] = [dict(r) for r in rep_rows]
-
-            labs = conn.execute(
-                """
-                SELECT er.*, r.filename as source_document
-                FROM extracted_results er
-                LEFT JOIN reports r ON er.report_id = r.report_id
-                WHERE er.visit_id = ?
-                ORDER BY er.id ASC
-                """,
-                (vid,)
-            ).fetchall()
-            v["extracted_results"] = [dict(r) for r in labs]
-
-            meds = conn.execute(
-                """
-                SELECT em.*, r.filename as source_document
-                FROM extracted_medications em
-                LEFT JOIN reports r ON em.report_id = r.report_id
-                WHERE em.visit_id = ?
-                ORDER BY em.id ASC
-                """,
-                (vid,)
-            ).fetchall()
-            v["extracted_medications"] = [dict(r) for r in meds]
-
-            findings = conn.execute(
-                """
-                SELECT df.*, r.filename as source_document
-                FROM document_findings df
-                LEFT JOIN reports r ON df.report_id = r.report_id
-                WHERE df.visit_id = ?
-                ORDER BY df.id ASC
-                """,
-                (vid,)
-            ).fetchall()
-            v["document_findings"] = [dict(r) for r in findings]
-
-            summary = conn.execute("SELECT * FROM summaries WHERE visit_id = ?", (vid,)).fetchone()
-            v["summary"] = json.loads(summary["summary_json"]) if summary else None
-
-        log_audit("doctor", "view_patient_history", patient_id, details="Retrieved longitudinal history", conn=conn)
-        return visits
+        if audit:
+            log_audit("doctor", "view_patient_history", patient_id, details="Retrieved longitudinal history", conn=conn)
+        return list(visits.values())
 
 
 def record_vitals(visit_id, patient_id, bp_systolic=None, bp_diastolic=None, heart_rate=None,
@@ -863,80 +855,12 @@ def get_patient_complete_timeline(patient_id, db_path=None):
     # CRITICAL: Always use the resolved patient's canonical database identifier
     canonical_patient_id = patient["patient_id"]
 
-    with get_db(db_path) as conn:
-        # All visits ordered by created_at DESC, id DESC (newest first)
-        v_rows = conn.execute(
-            "SELECT * FROM visits WHERE LOWER(patient_id) = LOWER(?) ORDER BY created_at DESC, id DESC",
-            (canonical_patient_id,)
-        ).fetchall()
-        visits = [dict(r) for r in v_rows]
-
-        all_reports = []
-        for v in visits:
-            vid = v["visit_id"]
-
-            intake = conn.execute("SELECT * FROM intakes WHERE visit_id = ?", (vid,)).fetchone()
-            v["intake"] = dict(intake) if intake else None
-
-            vitals = conn.execute("SELECT * FROM vitals WHERE visit_id = ?", (vid,)).fetchone()
-            v["vitals"] = dict(vitals) if vitals else None
-
-            doc_notes = conn.execute("SELECT * FROM doctor_notes WHERE visit_id = ?", (vid,)).fetchone()
-            v["doctor_notes"] = dict(doc_notes) if doc_notes else None
-
-            rep_rows = conn.execute("SELECT * FROM reports WHERE visit_id = ? ORDER BY created_at ASC", (vid,)).fetchall()
-            v_reports = []
-            for r in rep_rows:
-                rd = dict(r)
-                rd["download_url"] = f"/api/reports/{rd['report_id']}/file"
-                v_reports.append(rd)
-                all_reports.append(rd)
-            v["reports"] = v_reports
-
-            labs = conn.execute(
-                """
-                SELECT er.*, r.filename as source_document
-                FROM extracted_results er
-                LEFT JOIN reports r ON er.report_id = r.report_id
-                WHERE er.visit_id = ?
-                ORDER BY er.id ASC
-                """,
-                (vid,)
-            ).fetchall()
-            v["extracted_results"] = [dict(l) for l in labs]
-
-            meds = conn.execute(
-                """
-                SELECT em.*, r.filename as source_document
-                FROM extracted_medications em
-                LEFT JOIN reports r ON em.report_id = r.report_id
-                WHERE em.visit_id = ?
-                ORDER BY em.id ASC
-                """,
-                (vid,)
-            ).fetchall()
-            v["extracted_medications"] = [dict(m) for m in meds]
-
-            findings = conn.execute(
-                """
-                SELECT df.*, r.filename as source_document
-                FROM document_findings df
-                LEFT JOIN reports r ON df.report_id = r.report_id
-                WHERE df.visit_id = ?
-                ORDER BY df.id ASC
-                """,
-                (vid,)
-            ).fetchall()
-            v["document_findings"] = [dict(f) for f in findings]
-
-            summary_row = conn.execute("SELECT * FROM summaries WHERE visit_id = ?", (vid,)).fetchone()
-            if summary_row and summary_row["summary_json"]:
-                try:
-                    v["summary"] = json.loads(summary_row["summary_json"])
-                except Exception:
-                    v["summary"] = None
-            else:
-                v["summary"] = None
+    visits = get_patient_history(canonical_patient_id, db_path=db_path, audit=False)
+    all_reports = []
+    for visit in visits:
+        for report in visit["reports"]:
+            report["download_url"] = f"/api/reports/{report['report_id']}/file"
+            all_reports.append(report)
 
     # Derive baseline medical profile from all recorded visits
     chronic_conditions = []

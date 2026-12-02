@@ -73,6 +73,9 @@ class LLMRouter:
         max_tokens: int = 1024,
         temperature: float = 0.3,
         validator=None,
+        *,
+        budget_seconds=None,
+        retry=True,
     ) -> Optional[LLMResult]:
         """Try providers in order. Returns LLMResult or None if all fail.
         If validator is provided and validator(result) is False or raises,
@@ -80,6 +83,8 @@ class LLMRouter:
         """
         per_timeout = float(os.environ.get("LLM_PER_PROVIDER_TIMEOUT", _DEFAULT_PER_PROVIDER_TIMEOUT))
         total_budget = float(os.environ.get("LLM_TOTAL_BUDGET", _DEFAULT_TOTAL_BUDGET))
+        if budget_seconds is not None:
+            total_budget = min(total_budget, budget_seconds)
         cooldown = float(os.environ.get("LLM_COOLDOWN_SECONDS", _DEFAULT_COOLDOWN))
         quota_cooldown = float(os.environ.get("LLM_QUOTA_COOLDOWN_SECONDS", _DEFAULT_QUOTA_COOLDOWN))
 
@@ -101,7 +106,7 @@ class LLMRouter:
                 continue
 
             # Try once; if transient error, do one jittered retry
-            for attempt in range(2):
+            for attempt in range(2 if retry else 1):
                 remaining_budget = total_budget - (time.monotonic() - budget_start)
                 effective_timeout = min(per_timeout, remaining_budget)
                 if effective_timeout <= 0:
@@ -145,7 +150,7 @@ class LLMRouter:
                     break  # skip this provider entirely
                 except (LLMTimeoutError, ServerError, LLMError) as e:
                     last_error = e
-                    if attempt == 0:
+                    if retry and attempt == 0:
                         # Jittered retry
                         jitter = random.uniform(0.1, _MAX_JITTER_RETRY_WAIT)
                         logger.warning(

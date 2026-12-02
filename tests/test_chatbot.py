@@ -13,6 +13,8 @@ from __future__ import annotations
 import json
 import os
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch, MagicMock
 
 from src.database.schema import init_db
@@ -51,6 +53,17 @@ class FakeProvider:
 
 class TestChatbot(unittest.TestCase):
     def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        for target, value in (
+            ("src.database.postgres.database_url", None),
+            ("src.database.connection.database_url", None),
+            ("src.database.schema.DEFAULT_DB_PATH", Path(temp.name) / "chat.db"),
+            ("src.llm.router.get_router", LLMRouter([])),
+        ):
+            patcher = patch(target, value) if isinstance(value, Path) else patch(target, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
         init_db()
         _circuit_breaker._cooldown_until.clear()
         _circuit_breaker._unhealthy.clear()
@@ -119,42 +132,36 @@ class TestChatbot(unittest.TestCase):
             "allergies": "Penicillin",
             "is_returning": True,
         }
-        res = start_chat_session(self.visit["visit_id"], self.patient["patient_id"], known)
-        self.assertIsNotNone(res["question"])
-        # First question should still be chief complaint
-        self.assertIn("main reason", res["question"].lower())
+        provider = FakeProvider("gemini", ["What brings you in today?"])
+        with patch("src.llm.router.get_router", return_value=LLMRouter([provider])):
+            res = start_chat_session(self.visit["visit_id"], self.patient["patient_id"], known)
+        self.assertEqual(res["question"], "What brings you in today?")
+        self.assertIn("Chronic conditions on file:", provider.prompts[0])
+        self.assertIn("Metformin 500mg", provider.prompts[0])
+        self.assertEqual(res["quick_replies"], [])
 
     def test_mid_chat_failover_seamless(self):
-        """
-        When Provider 1 serves Turn 1, then fails on Turn 2, Provider 2
-        continues the conversation seamlessly from server-side state.
-        """
-        p1 = FakeProvider("anthropic", [
-            "What brings you in today?",           # Initial question
-            "How long have you had this problem?",  # Turn 1 question
-            RateLimitError("429 Rate Limit", provider="anthropic"),  # Turn 2 failure
-        ])
-        p2 = FakeProvider("gemini", [
-            "Is the pain getting better or worse?",  # Turn 2 question from Gemini
-        ])
+        primary = FakeProvider("anthropic", ["What brings you in today?", RateLimitError("429")])
+        backup = FakeProvider("gemini", ["Does walking change your symptoms?"])
+        with patch("src.llm.router.get_router", return_value=LLMRouter([primary, backup])):
+            start = start_chat_session(self.visit["visit_id"], self.patient["patient_id"], {})
+            session_id = start["session_id"]
+            self.assertEqual(start["question"], "What brings you in today?")
+            duration = handle_chat_message(session_id, "I have an ulcer and a headache")
+            self.assertEqual(duration["quick_replies"], ["<1 day", "1 day", "2-3 days", "4-6 days", "1 week", ">1 week"])
+            severity = handle_chat_message(session_id, "2-3 days")
+            self.assertEqual(severity["input_type"], "severity")
+            handle_chat_message(session_id, "7/10")
+            followup = handle_chat_message(session_id, "Fever too")
+            self.assertEqual(followup["question"], "Does walking change your symptoms?")
+            final = handle_chat_message(session_id, "Done")
 
-        test_router = LLMRouter([p1, p2])
-
-        with patch("src.llm.router.get_router", return_value=test_router):
-            # Start session (p1 serves initial question)
-            start_res = start_chat_session(self.visit["visit_id"], self.patient["patient_id"], {})
-            session_id = start_res["session_id"]
-            self.assertEqual(start_res["question"], "What brings you in today?")
-
-            # Turn 1: patient answers (p1 serves next question)
-            reply1 = handle_chat_message(session_id, "I have knee pain")
-            self.assertFalse(reply1.get("done"))
-            self.assertEqual(reply1["question"], "How long have you had this problem?")
-
-            # Turn 2: patient answers (p1 rate limits -> p2 serves next question)
-            reply2 = handle_chat_message(session_id, "For about 4 days")
-            self.assertFalse(reply2.get("done"))
-            self.assertEqual(reply2["question"], "Is the pain getting better or worse?")
+        self.assertTrue(final["done"])
+        intake = get_visit_details(self.visit["visit_id"])["intake"]
+        self.assertEqual(intake["reason_for_visit"], "I have an ulcer and a headache")
+        self.assertIn("Fever too", intake["symptoms_text"])
+        self.assertEqual(intake["severity"], "7/10")
+        self.assertEqual(intake["duration"], "2-3 days")
 
     def test_all_providers_fail_uses_deterministic_template(self):
         """When all LLM providers fail, chatbot uses deterministic template questions."""
@@ -171,7 +178,8 @@ class TestChatbot(unittest.TestCase):
             # Next answer should also get deterministic template question without error
             reply = handle_chat_message(res["session_id"], "Mild knee discomfort")
             self.assertFalse(reply.get("done"))
-            self.assertIn("long", reply["question"].lower())
+            self.assertIn("start", reply["question"].lower())
+            self.assertIn("2-3 days", reply["quick_replies"])
 
     def test_structured_intake_saved_to_db(self):
         """Completed chatbot intake saves structured fields into database intakes table."""

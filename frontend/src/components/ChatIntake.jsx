@@ -11,11 +11,13 @@ import { MessageCircle, Send, AlertTriangle, CheckCircle2, Loader2, ChevronRight
  *   onComplete  — called with structured_intake when done
  *   onFallback  — called with no args to switch to the existing form
  */
-export default function ChatIntake({ visit, patientToken, onComplete, onFallback }) {
+export default function ChatIntake({ patientToken, language, onComplete, onFallback }) {
   const [messages, setMessages] = useState([]);
   const [sessionId, setSessionId] = useState(null);
   const [inputText, setInputText] = useState('');
   const [quickReplies, setQuickReplies] = useState([]);
+  const [inputType, setInputType] = useState('text');
+  const [severity, setSeverity] = useState(5);
   const [isLoading, setIsLoading] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [isDone, setIsDone] = useState(false);
@@ -43,7 +45,7 @@ export default function ChatIntake({ visit, patientToken, onComplete, onFallback
     setError(null);
     setStarted(true);
     try {
-      const res = await fetch('/api/chat/start', { method: 'POST', headers });
+      const res = await fetch('/api/chat/start', { method: 'POST', headers, body: JSON.stringify({ language }) });
       if (!res.ok) throw new Error('Failed to start chat session');
       const data = await res.json();
       if (data.error) throw new Error(data.error);
@@ -51,11 +53,12 @@ export default function ChatIntake({ visit, patientToken, onComplete, onFallback
       setMaxQuestions(data.max_questions || 6);
       setQuestionNumber(data.question_number || 1);
       setQuickReplies(data.quick_replies || []);
+      setInputType(data.input_type || 'text');
       setMessages([{ role: 'assistant', content: data.question, id: Date.now() }]);
     } catch (err) {
       console.warn('[ChatIntake] Start failed:', err);
-      // Silent fallback to existing form
-      onFallback && onFallback();
+      setStarted(false);
+      setError('Could not start the chatbot. Try again or choose the standard form.');
     } finally {
       setIsLoading(false);
     }
@@ -64,6 +67,7 @@ export default function ChatIntake({ visit, patientToken, onComplete, onFallback
   const sendMessage = async (text) => {
     if (!text.trim() || isSending || isDone) return;
     const userMsg = { role: 'patient', content: text, id: Date.now() };
+    const previousReplies = quickReplies;
     setMessages(prev => [...prev, userMsg]);
     setInputText('');
     setQuickReplies([]);
@@ -74,9 +78,11 @@ export default function ChatIntake({ visit, patientToken, onComplete, onFallback
       const res = await fetch('/api/chat/message', {
         method: 'POST',
         headers,
-        body: JSON.stringify({ session_id: sessionId, message: text }),
+        body: JSON.stringify({ session_id: sessionId, message: text, language }),
       });
       const data = await res.json();
+
+      if (!res.ok || data.error) throw new Error(data.error || "Could not send message");
 
       if (data.emergency) {
         setIsEmergency(true);
@@ -105,6 +111,7 @@ export default function ChatIntake({ visit, patientToken, onComplete, onFallback
       if (data.question) {
         setQuestionNumber(data.question_number || questionNumber + 1);
         setQuickReplies(data.quick_replies || []);
+        setInputType(data.input_type || 'text');
         setMessages(prev => [...prev, {
           role: 'assistant',
           content: data.question,
@@ -112,6 +119,9 @@ export default function ChatIntake({ visit, patientToken, onComplete, onFallback
         }]);
       }
     } catch (err) {
+      setMessages(prev => prev.filter(message => message !== userMsg));
+      setQuickReplies(previousReplies);
+      setInputText(text);
       console.error('[ChatIntake] Message send failed:', err);
       setError('Could not connect. Please check your connection and try again.');
     } finally {
@@ -142,8 +152,9 @@ export default function ChatIntake({ visit, patientToken, onComplete, onFallback
             Answer a few short questions to help the doctor prepare for your visit.
             This takes about 2 minutes.
           </p>
+          {error && <p role="alert">{error}</p>}
           <button style={styles.startBtn} onClick={startSession}>
-            Start <ChevronRight size={16} style={{ marginLeft: 4 }} />
+            {error ? 'Retry chatbot' : 'Start chatbot'} <ChevronRight size={16} style={{ marginLeft: 4 }} />
           </button>
           {onFallback && (
             <button style={styles.linkBtn} onClick={onFallback}>
@@ -243,8 +254,22 @@ export default function ChatIntake({ visit, patientToken, onComplete, onFallback
         </div>
       )}
 
-      {/* Text input */}
-      {!isDone && (
+      {!isDone && inputType === 'severity' && (
+        <form onSubmit={event => { event.preventDefault(); sendMessage(`${severity}/10`); }} style={{ padding: '12px 16px' }}>
+          <label htmlFor="chat-severity" style={{ display: 'flex', justifyContent: 'space-between' }}>
+            <span>Symptom severity</span><strong>{severity}/10</strong>
+          </label>
+          <input id="chat-severity" type="range" min="0" max="10" step="1" value={severity}
+            onChange={event => setSeverity(Number(event.target.value))}
+            disabled={isSending} style={{ width: '100%', accentColor: '#2563eb' }} />
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem' }}>
+            <span>0 - None</span><span>10 - Worst</span>
+          </div>
+          <button type="submit" className="btn-primary" disabled={isSending} style={{ marginTop: 12 }}>Send rating</button>
+        </form>
+      )}
+
+      {!isDone && inputType !== 'severity' && (
         <form style={styles.inputRow} onSubmit={handleSubmit}>
           <input
             ref={inputRef}

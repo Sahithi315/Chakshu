@@ -77,8 +77,8 @@ def seed_demo_staff(conn, passwords=None):
         )
 
 
-def authenticate_staff(username, password):
-    with get_db() as conn:
+def authenticate_staff(username, password, conn=None):
+    with get_db(conn=conn) as conn:
         row = conn.execute(
             "SELECT * FROM staff_users WHERE LOWER(username) = LOWER(?) AND active = 1",
             (username.strip(),),
@@ -93,16 +93,28 @@ def authenticate_staff(username, password):
     }
 
 
-def create_staff_session(staff_id):
+def create_staff_session(staff_id, conn=None):
     token = secrets.token_urlsafe(32)
     expires_at = _utc_now() + timedelta(hours=STAFF_SESSION_HOURS)
-    with get_db() as conn:
+    with get_db(conn=conn) as conn:
         conn.execute("DELETE FROM staff_sessions WHERE expires_at <= ?", (_timestamp(_utc_now()),))
         conn.execute(
             "INSERT INTO staff_sessions (token_hash, staff_id, expires_at) VALUES (?, ?, ?)",
             (_token_hash(token), staff_id, _timestamp(expires_at)),
         )
     return token, expires_at.isoformat()
+
+
+def sign_in_staff(username, password):
+    """Verify credentials and create the session on one database connection."""
+    if not isinstance(username, str) or not isinstance(password, str):
+        return None
+    with get_db() as conn:
+        identity = authenticate_staff(username, password, conn=conn)
+        if not identity:
+            return None
+        token, expires_at = create_staff_session(identity["staff_id"], conn=conn)
+    return {"token": token, "expires_at": expires_at, "user": identity}
 
 
 def get_staff_session(token):
@@ -127,10 +139,10 @@ def revoke_staff_session(token):
             conn.execute("DELETE FROM staff_sessions WHERE token_hash = ?", (_token_hash(token),))
 
 
-def create_patient_session(patient_id, visit_id):
+def create_patient_session(patient_id, visit_id, *, conn=None):
     token = secrets.token_urlsafe(32)
     expires_at = _utc_now() + timedelta(hours=PATIENT_SESSION_HOURS)
-    with get_db() as conn:
+    with get_db(conn=conn) as conn:
         conn.execute("DELETE FROM patient_sessions WHERE expires_at <= ?", (_timestamp(_utc_now()),))
         conn.execute(
             """

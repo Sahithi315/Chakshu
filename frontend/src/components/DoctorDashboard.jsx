@@ -20,6 +20,7 @@ export default function DoctorDashboard({ onOpenPatientRecords, apiFetch = fetch
   const [visitData, setVisitData] = useState(null);
   const [visitLoading, setVisitLoading] = useState(false);
   const [visitError, setVisitError] = useState(false);
+  const [consultationHistory, setConsultationHistory] = useState(null);
   const [detailRetry, setDetailRetry] = useState(0);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
@@ -29,6 +30,7 @@ export default function DoctorDashboard({ onOpenPatientRecords, apiFetch = fetch
   const [clinicalNotes, setClinicalNotes] = useState('');
   const [clinicalPlan, setClinicalPlan] = useState('');
   const [savingNotes, setSavingNotes] = useState(false);
+  const [saveNotesError, setSaveNotesError] = useState('');
   const [completionNotice, setCompletionNotice] = useState('');
   const [medications, setMedications] = useState([{ name: '', strength: '', dose: '', frequency: '', duration: '' }]);
   const [safetyResult, setSafetyResult] = useState(null);
@@ -49,7 +51,8 @@ export default function DoctorDashboard({ onOpenPatientRecords, apiFetch = fetch
       x: String(region.x ?? 0),
       y: String(region.y ?? 0),
       w: String(region.w ?? 1),
-      h: String(region.h ?? 1)
+      h: String(region.h ?? 1),
+      page: String(region.page ?? 1)
     });
     const res = await apiFetch(`/api/reports/${reportId}/region?${qs.toString()}`);
     if (!res.ok) throw new Error(`Unable to load region (${res.status})`);
@@ -279,7 +282,7 @@ export default function DoctorDashboard({ onOpenPatientRecords, apiFetch = fetch
   const requestVisitDetails = visitId => {
     if (visitCacheRef.current.has(visitId)) return Promise.resolve(visitCacheRef.current.get(visitId));
     if (visitRequestsRef.current.has(visitId)) return visitRequestsRef.current.get(visitId);
-    const request = apiFetch(`/api/visits/${visitId}`)
+    const request = apiFetch(`/api/visits/${visitId}?view=current`)
       .then(async response => {
         if (!response.ok) throw new Error('Unable to load patient details');
         const data = await response.json();
@@ -291,8 +294,17 @@ export default function DoctorDashboard({ onOpenPatientRecords, apiFetch = fetch
     return request;
   };
 
-  const prefetchVisit = visitId => {
-    requestVisitDetails(visitId).catch(error => console.error('Patient prefetch failed', error));
+  const loadConsultationHistory = async visitId => {
+    setConsultationHistory({ visitId, loading: true });
+    let result;
+    try {
+      const response = await apiFetch(`/api/visits/${visitId}/history`);
+      if (!response.ok) throw new Error('History request failed');
+      result = { visitId, visits: await response.json() };
+    } catch {
+      result = { visitId, error: true };
+    }
+    setConsultationHistory(current => current?.visitId === visitId ? result : current);
   };
 
   // Fetch active queue
@@ -303,7 +315,6 @@ export default function DoctorDashboard({ onOpenPatientRecords, apiFetch = fetch
       const queue = orderedActiveQueue(Array.isArray(data) ? data : []);
       setVisits(queue);
       setSelectedVisitId(current => queue.some(visit => visit.visit_id === current) ? current : (queue[0]?.visit_id || null));
-      window.setTimeout(() => queue.slice(0, 3).forEach(visit => prefetchVisit(visit.visit_id)), 120);
       return queue;
     } catch (err) {
       console.error('Failed to fetch visits', err);
@@ -321,6 +332,7 @@ export default function DoctorDashboard({ onOpenPatientRecords, apiFetch = fetch
   // Fetch selected visit details
   useEffect(() => {
     setVisitError(false);
+    setSaveNotesError('');
     if (!selectedVisitId) {
       setVisitData(null);
       setVisitLoading(false);
@@ -437,7 +449,8 @@ export default function DoctorDashboard({ onOpenPatientRecords, apiFetch = fetch
   // Save consultation notes
   const handleSaveNotes = async (e) => {
     e.preventDefault();
-    if (!visitData || !clinicalNotes.trim()) return;
+    if (savingNotes || !visitData || !clinicalNotes.trim()) return;
+    setSaveNotesError('');
     setSavingNotes(true);
     try {
       const res = await apiFetch('/api/doctor/notes', {
@@ -459,10 +472,13 @@ export default function DoctorDashboard({ onOpenPatientRecords, apiFetch = fetch
         setVisitData(null);
         setCompletionNotice(`${completedPatientName} was completed and removed from the consultation queue.`);
         setSelectedVisitId(remainingQueue[0]?.visit_id || null);
-        await fetchVisits();
+        visitCacheRef.current.delete(completedVisitId);
+        void fetchVisits();
+      } else {
+        setSaveNotesError('Could not save the consultation. Your notes are still here. Try again.');
       }
-    } catch (err) {
-      console.error('Failed to save notes', err);
+    } catch {
+      setSaveNotesError('Could not confirm the consultation was saved. Your notes are still here. Try again.');
     } finally {
       setSavingNotes(false);
     }
@@ -486,6 +502,9 @@ export default function DoctorDashboard({ onOpenPatientRecords, apiFetch = fetch
   const extractedMeds = visitData?.extracted_medications || [];
   const docFindings = visitData?.document_findings || [];
   const uploadedDocs = visitData?.reports || [];
+  const currentHistory = consultationHistory?.visitId === visitData?.visit_id ? consultationHistory : null;
+  const pastVisits = currentHistory?.visits || [];
+  const pastCount = visitData?.past_visit_count ?? pastVisits.length;
 
   return (
     <div className="doctor-dashboard-page">
@@ -562,8 +581,6 @@ export default function DoctorDashboard({ onOpenPatientRecords, apiFetch = fetch
               key={v.visit_id}
               className={`queue-chip ${isActive ? 'active' : ''}`}
               onClick={() => setSelectedVisitId(v.visit_id)}
-              onPointerEnter={() => prefetchVisit(v.visit_id)}
-              onFocus={() => prefetchVisit(v.visit_id)}
             >
               <span className="queue-order">{String(index + 1).padStart(2, '0')}</span>
               <span className="token-pill">{v.token_number}</span>
@@ -730,7 +747,8 @@ export default function DoctorDashboard({ onOpenPatientRecords, apiFetch = fetch
                   const detectedCount = extractedMeds.length;
                   const activeMeds = extractedMeds.filter(m => !isCancelledMed(m) && (m.verification_status || '').toLowerCase() !== 'rejected');
                   const identifiedCount = activeMeds.filter(
-                    m => m.medicine_name && !m.medicine_name.toLowerCase().includes('unclear')
+                    m => m.medicine_name && !m.medicine_name.toLowerCase().includes('unclear') &&
+                      (m.extraction_method !== 'gemini_ocr_fallback' || ['confirmed', 'corrected'].includes(m.verification_status))
                   ).length;
 
                   if (detectedCount > 0 && identifiedCount === 0) {
@@ -743,7 +761,7 @@ export default function DoctorDashboard({ onOpenPatientRecords, apiFetch = fetch
                       }}>
                         <AlertTriangle size={17} style={{ color: '#d97706', flexShrink: 0 }} />
                         <span>
-                          {detectedCount} possible {detectedCount === 1 ? 'entry' : 'entries'} detected. 0 medicines reliably identified. Doctor verification required.
+                          {detectedCount} possible {detectedCount === 1 ? 'entry' : 'entries'} detected. No medicines could be confirmed by OCR. Review the document and any suggestions below.
                         </span>
                       </div>
                     );
@@ -771,13 +789,13 @@ export default function DoctorDashboard({ onOpenPatientRecords, apiFetch = fetch
                     {uploadedDocs.length > 0 ? (
                       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px', color: '#b45309' }}>
                         <AlertTriangle size={24} style={{ color: '#d97706' }} />
-                        <strong>0 medicines reliably identified. Doctor verification required.</strong>
+                        <strong>No medicines could be confirmed by OCR. Review the document and any suggestions below.</strong>
                         <span style={{ fontSize: '0.85rem', color: '#78350f' }}>
                           Please inspect the original document in Uploaded Documents below.
                         </span>
                       </div>
                     ) : (
-                      'No prescription medications extracted from uploaded documents for this visit.'
+                      'No medication names could be read. Review the original prescription.'
                     )}
                   </div>
                 ) : (
@@ -808,7 +826,7 @@ export default function DoctorDashboard({ onOpenPatientRecords, apiFetch = fetch
                                               (med.review_status === 'cancelled_by_prescriber') ||
                                               (med.medicine_name && med.medicine_name.toLowerCase().includes('cancelled'));
                           const isUnclearName = Boolean(med.medicine_name && med.medicine_name.toLowerCase().includes('unclear'));
-                          const isUnclear = !isCancelled && (isUnclearName || med.is_uncertain || med.confidence_level === 'unclear');
+                          const isUnclear = !isCancelled && (isUnclearName || med.is_uncertain || med.confidence_level === 'unclear' || med.extraction_method === 'gemini_ocr_fallback');
                           const conf = med.confidence != null ? med.confidence : 0.0;
                           const fc = med.field_confidences || {};
                           const fieldTitle = (key, fallbackVal) =>
@@ -904,7 +922,7 @@ export default function DoctorDashboard({ onOpenPatientRecords, apiFetch = fetch
                                   </span>
                                 ) : isUnclear ? (
                                   <span style={{ background: '#fef3c7', color: '#92400e', border: '1px solid #fde68a', borderRadius: '6px', fontSize: '0.72rem', padding: '2px 7px', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
-                                    <AlertTriangle size={11} /> Review ({Math.round(conf)}%)
+                                    <AlertTriangle size={11} /> {med.extraction_method === 'gemini_ocr_fallback' ? 'Gemini review' : `Review (${Math.round(conf)}%)`}
                                   </span>
                                 ) : (
                                   <span style={{ background: '#f1f5f9', color: '#475569', border: '1px solid #e2e8f0', borderRadius: '6px', fontSize: '0.72rem', padding: '2px 7px', fontWeight: 600 }}>
@@ -1265,10 +1283,12 @@ export default function DoctorDashboard({ onOpenPatientRecords, apiFetch = fetch
             </details>
 
             {/* 4. PAST CONSULTATIONS & DOCTOR NOTES HISTORY */}
-            <details className="doctor-detail-section">
+            <details key={`${visitData.visit_id}:${visitData.past_visit_count ?? "loading"}`} className="doctor-detail-section" onToggle={event => {
+              if (event.currentTarget.open && !currentHistory && pastCount > 0) loadConsultationHistory(visitData.visit_id);
+            }}>
               <summary className="doctor-detail-summary">
                 <Clock size={18} style={{ color: '#2563eb' }} />
-                <span><strong>Past consultations</strong><small>{visitData.past_visits?.length || 0} earlier visit{visitData.past_visits?.length === 1 ? '' : 's'}</small></span>
+                <span><strong>Past consultations</strong><small>{pastCount} earlier visit{pastCount === 1 ? '' : 's'}</small></span>
               </summary>
               <div className="doctor-detail-body">
               <div className="doctor-history-actions">
@@ -1289,13 +1309,17 @@ export default function DoctorDashboard({ onOpenPatientRecords, apiFetch = fetch
                 Historical doctor writings, diagnosed problems, and previous treatment plans on record for this patient.
               </div>
 
-              {(!visitData.past_visits || visitData.past_visits.length === 0) ? (
+              {currentHistory?.error ? (
+                <button type="button" className="btn-secondary" onClick={() => loadConsultationHistory(visitData.visit_id)}>Retry loading history</button>
+              ) : pastCount > 0 && !currentHistory?.visits ? (
+                <p role="status">Loading past consultations...</p>
+              ) : pastVisits.length === 0 ? (
                 <div style={{ padding: '24px', textAlign: 'center', color: '#64748b', background: '#f8fafc', borderRadius: '14px' }}>
                   First recorded visit for this patient at this hospital. Future visits will display longitudinal history and doctor notes here.
                 </div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                  {visitData.past_visits.map((pv, idx) => {
+                  {pastVisits.map((pv, idx) => {
                     const pDate = pv.created_at ? pv.created_at.slice(0, 10) : 'Previous Date';
                     const pIn = pv.intake || {};
                     const pNotes = pv.doctor_notes || {};
@@ -1512,6 +1536,7 @@ export default function DoctorDashboard({ onOpenPatientRecords, apiFetch = fetch
                   <Save size={16} />
                   <span>{savingNotes ? 'Saving consultation...' : 'Save Prescription & Complete Consultation'}</span>
                 </button>
+                {saveNotesError && <p role="alert" style={{ color: '#b91c1c' }}>{saveNotesError}</p>}
               </form>
             </div>
           </div>

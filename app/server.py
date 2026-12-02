@@ -58,6 +58,8 @@ from src.services.auth_service import (
     authenticate_staff, create_staff_session, create_patient_session,
     get_staff_session, get_patient_session, revoke_staff_session
 )
+from src.services.chat_service import start_chat_session, handle_chat_message
+from src.services.summary_llm_enhance import enhance_summary_with_llm
 # Cached symptom extractor
 _extractor = None
 
@@ -162,11 +164,17 @@ async def staff_logout(request):
     return JSONResponse({"status": "signed_out"})
 
 async def health(request):
+    from src.llm.router import get_router
+    try:
+        llm_status = get_router().status()
+    except Exception:
+        llm_status = []
     return JSONResponse({
         "status": "healthy",
         "tesseract_available": is_tesseract_available(),
         "model_mode": get_extractor().mode,
-        "database": "supabase_connected" if database_url() else "sqlite_connected"
+        "database": "supabase_connected" if database_url() else "sqlite_connected",
+        "llm_providers": llm_status,
     })
 
 
@@ -193,7 +201,7 @@ async def list_visits(request):
     needs_vitals = request.query_params.get("needs_vitals", "").lower() in {"1", "true", "yes"}
     if needs_vitals and identity["role"] != "nurse":
         return JSONResponse({"error": "The vitals queue is available to nursing staff only"}, status_code=403)
-    visits = get_active_visits(needs_vitals=identity["role"] == "nurse")
+    visits = get_active_visits(needs_vitals=needs_vitals)
     return JSONResponse(visits)
 
 
@@ -381,19 +389,48 @@ async def intake_question_endpoint(request):
         body = None
     if not isinstance(body, dict) or not isinstance(body.get("visit_id"), str) or not body["visit_id"]:
         return JSONResponse({"error": "An encounter is required."}, status_code=400)
-    _, error = await asyncio.to_thread(require_patient, request, visit_id=body["visit_id"])
+    identity, error = await asyncio.to_thread(require_patient, request, visit_id=body["visit_id"])
     if error:
         return error
-    if body.get("consent") is not True:
-        return JSONResponse({"error": "Consent is required for guided questions."}, status_code=400)
-    reason = body.get("reason")
+    consent = bool(body.get("consent", False))
+    language = body.get("language", "en")
+    reason = body.get("reason", "")
     answers = body.get("answers", {})
     if (not isinstance(reason, str) or not reason.strip() or len(reason) > MAX_ANSWER_LENGTH
         or not isinstance(answers, dict) or len(answers) > MAX_FOLLOWUPS
         or any(key not in QUESTIONS or not isinstance(value, str) or len(value) > MAX_ANSWER_LENGTH
                for key, value in answers.items())):
         return JSONResponse({"error": "Invalid guided intake answers."}, status_code=400)
-    result = await asyncio.to_thread(next_question, reason.strip(), answers)
+    result = await asyncio.to_thread(
+        next_question,
+        reason.strip(),
+        answers,
+        language=language,
+        consent=consent,
+    )
+    # Bind chat session and reply to authenticated visit in audit log
+    try:
+        with get_db() as conn:
+            conn.execute(
+                """
+                INSERT INTO audit_logs (event_type, user_id, details)
+                VALUES (?, ?, ?)
+                """,
+                (
+                    "guided_intake_question",
+                    identity.get("patient_id", "patient"),
+                    json.dumps({
+                        "visit_id": body["visit_id"],
+                        "language": language,
+                        "consent": consent,
+                        "question_id": result.get("question_id"),
+                        "source": result.get("source"),
+                        "urgent": result.get("urgent", False),
+                    }),
+                ),
+            )
+    except Exception as log_err:
+        logger.debug("[IntakeQuestion] Audit logging failed: %s", log_err)
     return JSONResponse(result)
 
 
@@ -436,6 +473,13 @@ async def save_intake_endpoint(request):
         returning_history=prior_history,
         patient_info=patient_data
     )
+    summary_payload = enhance_summary_with_llm(
+        base_summary=summary_payload,
+        intake=visit_data.get("intake") or {},
+        vitals=visit_data.get("vitals") or {},
+        labs=visit_data.get("extracted_results") or [],
+        history=prior_history,
+    )
     save_summary(visit_id, patient_id, summary_payload)
 
     return JSONResponse({
@@ -457,19 +501,19 @@ async def save_vitals_endpoint(request):
     if error:
         return error
 
+    record_vitals(
+        visit_id=visit_id,
+        patient_id=patient_id,
+        bp_systolic=body.get("bp_systolic"),
+        bp_diastolic=body.get("bp_diastolic"),
+        heart_rate=body.get("heart_rate"),
+        temperature=body.get("temperature"),
+        spo2=body.get("spo2"),
+        blood_sugar=body.get("blood_sugar"),
+        recorded_by=identity["staff_id"]
+    )
+
     with get_db() as conn:
-        record_vitals(
-            visit_id=visit_id,
-            patient_id=patient_id,
-            bp_systolic=body.get("bp_systolic"),
-            bp_diastolic=body.get("bp_diastolic"),
-            heart_rate=body.get("heart_rate"),
-            temperature=body.get("temperature"),
-            spo2=body.get("spo2"),
-            blood_sugar=body.get("blood_sugar"),
-            recorded_by=identity["staff_id"],
-            conn=conn,
-        )
         conn.execute(
             """
             INSERT INTO nurse_queue_completions (visit_id, patient_id, recorded_by)
@@ -753,6 +797,82 @@ async def prescription_safety_endpoint(request):
     return JSONResponse(check_prescription_safety(body.get("medications", []), body.get("allergies", "")))
 
 
+# --------------- CHAT ENDPOINTS ---------------
+
+async def chat_start_endpoint(request):
+    """Start a chat session for the current visit. Returns first question."""
+    identity, error = require_patient(request)
+    if error:
+        return error
+
+    visit_id = identity["visit_id"]
+    patient_id = identity["patient_id"]
+
+    # Build known fields from patient history to skip unnecessary questions
+    try:
+        patient_data = find_patient_by_id(patient_id)
+        prior_history = get_patient_history(patient_id, exclude_visit_id=visit_id)
+
+        # Extract known info from most recent visit
+        conditions, medications, allergies = "", "", ""
+        is_returning = len(prior_history) > 0
+        lab_summary = ""
+
+        for pv in prior_history[:1]:
+            pv_in = pv.get("intake") or {}
+            conditions = pv_in.get("medical_conditions", "")
+            medications = pv_in.get("current_medications", "")
+            allergies = pv_in.get("known_allergies", "")
+            # Build lab summary from prior visit
+            pv_labs = pv.get("extracted_results") or []
+            if pv_labs:
+                lab_summary = "; ".join(
+                    f"{l.get('test_name', l.get('test', ''))}: {l.get('test_value', l.get('value', ''))} {l.get('unit', '')}".strip()
+                    for l in pv_labs[:3]
+                )
+
+        known = {
+            "chronic_conditions": conditions,
+            "medications": medications,
+            "allergies": allergies,
+            "is_returning": is_returning,
+            "lab_summary": lab_summary,
+        }
+    except Exception:
+        known = {}
+
+    language = "en"
+    try:
+        body = await request.json()
+        if isinstance(body, dict):
+            language = body.get("language", "en")
+    except Exception:
+        pass
+
+    result = start_chat_session(visit_id=visit_id, patient_id=patient_id, known=known, language=language)
+    return JSONResponse(result)
+
+
+async def chat_message_endpoint(request):
+    """Submit a patient answer; receive next question or done signal."""
+    identity, error = require_patient(request)
+    if error:
+        return error
+
+    body = await request.json()
+    session_id = body.get("session_id", "").strip()
+    patient_text = body.get("message", "").strip()
+    language = body.get("language")
+
+    if not session_id:
+        return JSONResponse({"error": "session_id is required"}, status_code=400)
+    if not patient_text:
+        return JSONResponse({"error": "message is required"}, status_code=400)
+
+    result = handle_chat_message(session_id=session_id, patient_text=patient_text, language=language)
+    return JSONResponse(result)
+
+
 async def checkin_returning_endpoint(request):
     """Check in a returning patient by permanent MRN with phone verification."""
     body = await request.json()
@@ -917,6 +1037,8 @@ routes = [
     Route("/api/doctor/decision", save_decision_endpoint, methods=["POST"]),
     Route("/api/doctor/notes", save_notes_endpoint, methods=["POST"]),
     Route("/api/doctor/prescription-safety", prescription_safety_endpoint, methods=["POST"]),
+    Route("/api/chat/start", chat_start_endpoint, methods=["POST"]),
+    Route("/api/chat/message", chat_message_endpoint, methods=["POST"]),
 ]
 
 # Static frontend files mount if production build exists

@@ -2,10 +2,10 @@
 from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
-import os
 import secrets
 
 from src.database.connection import get_db
+from src.database.postgres import settings
 
 
 PBKDF2_ITERATIONS = 210_000
@@ -48,20 +48,21 @@ def _token_hash(token):
 
 def seed_demo_staff(conn, passwords=None):
     """Create deterministic demo identities without replacing changed passwords."""
+    config = settings()
     accounts = (
         (
             "DR-SHARMA",
             "doctor.demo",
             "Dr. Sharma",
             "doctor",
-            os.environ.get("CHAKSHU_DOCTOR_PASSWORD", "Doctor123!"),
+            config.get("CHAKSHU_DOCTOR_PASSWORD") or "Doctor123!",
         ),
         (
             "NURSE-ANITA",
             "nurse.demo",
             "Nurse Anita",
             "nurse",
-            os.environ.get("CHAKSHU_NURSE_PASSWORD", "Nurse123!"),
+            config.get("CHAKSHU_NURSE_PASSWORD") or "Nurse123!",
         ),
     )
     for index, (staff_id, username, display_name, role, password) in enumerate(accounts):

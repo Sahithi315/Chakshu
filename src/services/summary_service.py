@@ -79,6 +79,9 @@ def build_temporal_reasoning(intake_data, vitals_data=None, returning_history=No
             candidates.append((len(overlap), -index, overlap, prior, prior_intake))
 
     if not candidates:
+        documented_history = str(intake.get("previous_history") or "").strip()
+        if documented_history:
+            result["changes"].append(documented_history)
         return result
 
     _, _, overlap, prior, prior_intake = max(candidates, key=lambda candidate: (candidate[0], candidate[1]))

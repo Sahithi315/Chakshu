@@ -8,6 +8,12 @@ const cleanItems = items => (Array.isArray(items) ? items : [items])
   .map(item => String(item || '').trim())
   .filter(Boolean);
 
+const normalizeSymptomText = text => String(text || '').toLowerCase()
+  .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+const includesSymptomText = (text, phrase) =>
+  ` ${normalizeSymptomText(text)} `.includes(` ${normalizeSymptomText(phrase)} `);
+
 export default function SummaryCard({ summary, patient, visit, symptomExtraction, compact = false }) {
   const [copied, setCopied] = useState(false);
 
@@ -33,7 +39,11 @@ export default function SummaryCard({ summary, patient, visit, symptomExtraction
   ));
   const vitals = visit?.vitals || {};
   const today = reason || symptomDetails[0] || card.today || 'No chief complaint recorded.';
-  const narrative = symptomDetails.flatMap(item => item.split('\n')).filter(item => item !== reason).join('\n');
+  const narrative = symptomDetails.flatMap(item => item.split('\n'))
+    .filter((item, index, lines) => normalizeSymptomText(item)
+      && !includesSymptomText(today, item)
+      && lines.findIndex(line => normalizeSymptomText(line) === normalizeSymptomText(item)) === index)
+    .join('\n');
   const historyItems = cleanItems(card.relevant_history || reported.chronic_conditions || 'No relevant history recorded.');
   const priorItems = cleanItems(card.same_complaint_before || 'First recorded presentation in this hospital.');
   const temporal = summary.temporal_reasoning || {};
@@ -43,8 +53,10 @@ export default function SummaryCard({ summary, patient, visit, symptomExtraction
     const key = `${String(item.text || '').trim().toLowerCase()}-${Boolean(item.negated)}`;
     return item.text && items.findIndex(candidate => `${String(candidate.text || '').trim().toLowerCase()}-${Boolean(candidate.negated)}` === key) === index;
   });
-  const reportedSymptoms = extractedSymptoms.filter(item => !item.negated);
-  const deniedSymptoms = extractedSymptoms.filter(item => item.negated);
+  const displayedSymptoms = extractedSymptoms.filter(item =>
+    item.negated || (!includesSymptomText(today, item.text) && !includesSymptomText(narrative, item.text)));
+  const reportedSymptoms = displayedSymptoms.filter(item => !item.negated);
+  const deniedSymptoms = displayedSymptoms.filter(item => item.negated);
   const extractedDurations = cleanItems((symptomExtraction?.durations || []).map(item => item.text));
   const extractedSeverities = cleanItems((symptomExtraction?.severities || []).map(item => item.text));
   const duration = intake.duration || reported.duration;
@@ -101,7 +113,7 @@ export default function SummaryCard({ summary, patient, visit, symptomExtraction
         <div className="clinical-section-label">Reason for visit</div>
         <div className="clinical-chief-text">{today}</div>
         {narrative && narrative !== today && <div className="clinical-chief-text" style={{ whiteSpace: 'pre-line' }}>{narrative}</div>}
-        {extractedSymptoms.length > 0 ? <div className="clinical-symptom-chips clinical-symptom-keywords">
+        {displayedSymptoms.length > 0 ? <div className="clinical-symptom-chips clinical-symptom-keywords">
             {reportedSymptoms.map((item, index) => <span key={`reported-${index}`} className="clinical-symptom-chip">{item.text}</span>)}
             {deniedSymptoms.map((item, index) => <span key={`denied-${index}`} className="clinical-symptom-chip clinical-symptom-denied">No {item.text}</span>)}
           </div> : null}
@@ -118,7 +130,7 @@ export default function SummaryCard({ summary, patient, visit, symptomExtraction
       </div>}
 
       <div className="clinical-vitals-strip" aria-label="Nurse-recorded vitals">
-        <div className="clinical-vitals-source"><Activity size={16} /><span>Nurse vitals</span></div>
+        <div className="clinical-vitals-source"><Activity size={16} /><span>{vitals.recorded_by === 'demo_nurse' ? 'Example nurse vitals' : 'Nurse vitals'}</span></div>
         {vitalItems.map(item => <div key={item.label} className={`clinical-vital ${item.alert ? 'clinical-vital-alert' : ''}`}>
           <span>{item.label}</span><strong>{item.value}</strong><small>{item.unit}</small>
         </div>)}

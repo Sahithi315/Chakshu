@@ -358,6 +358,10 @@ def init_db(db_path=None):
 
         # Auto-migrate extracted_medications columns
         med_cols = [c[1] for c in conn.execute("PRAGMA table_info(extracted_medications)").fetchall()]
+        if "med_id" not in med_cols and "medication_id" in med_cols:
+            conn.execute("ALTER TABLE extracted_medications RENAME COLUMN medication_id TO med_id")
+        if "extraction_method" not in med_cols:
+            conn.execute("ALTER TABLE extracted_medications ADD COLUMN extraction_method TEXT DEFAULT 'ocr'")
         if "confidence" not in med_cols:
             conn.execute("ALTER TABLE extracted_medications ADD COLUMN confidence REAL DEFAULT 0.0")
         if "confidence_level" not in med_cols:

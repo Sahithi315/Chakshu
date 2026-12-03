@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 import json
 import logging
+import mimetypes
 import os
 import sys
 from threading import Lock
@@ -53,9 +54,10 @@ from src.services.doctor_service import (
 )
 from src.services.prescription_safety_service import check_prescription_safety
 from src.services.workflow_chat import TOPICS, workflow_answer
+from src.services.clinical_text import clean_clinical_entry
 from src.services.intake_questions import (
     MAX_ANSWER_LENGTH, MAX_DESCRIPTION_LENGTH, MAX_FOLLOWUPS, QUESTIONS,
-    next_question, summarize_visit_reason,
+    next_question, summarize_visit_reason, translate_patient_text,
 )
 from src.services.auth_service import (
     sign_in_staff, create_patient_session,
@@ -429,6 +431,26 @@ async def visit_reason_endpoint(request):
     except (URLError, TimeoutError, ValueError):
         return JSONResponse({"error": "Couldn't summarize the description. You can enter a reason yourself."}, status_code=503)
     return JSONResponse({"reason": reason})
+
+
+async def translate_patient_text_endpoint(request):
+    """Translate patient-reported text on demand for an authenticated clinician."""
+    identity, error = require_staff(request, "doctor")
+    if error:
+        return error
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    text = body.get("text") if isinstance(body, dict) else None
+    if not isinstance(text, str) or not text.strip() or len(text) > MAX_DESCRIPTION_LENGTH:
+        return JSONResponse({"error": "Select patient text of up to 6,000 characters."}, status_code=400)
+    try:
+        translation = await asyncio.to_thread(translate_patient_text, text)
+    except (URLError, TimeoutError, ValueError) as exc:
+        logger.warning("[PatientTranslation] Could not translate clinician-requested text (%s)", type(exc).__name__)
+        return JSONResponse({"error": "English translation is unavailable right now. The original text is unchanged."}, status_code=503)
+    return JSONResponse({"translation": translation, "language": "en"})
 
 
 async def intake_question_endpoint(request):
@@ -898,9 +920,9 @@ async def chat_start_endpoint(request):
 
         for pv in prior_history[:1]:
             pv_in = pv.get("intake") or {}
-            conditions = pv_in.get("medical_conditions", "")
-            medications = pv_in.get("current_medications", "")
-            allergies = pv_in.get("known_allergies", "")
+            conditions = clean_clinical_entry(pv_in.get("medical_conditions"))
+            medications = clean_clinical_entry(pv_in.get("current_medications"))
+            allergies = clean_clinical_entry(pv_in.get("known_allergies"))
             # Build lab summary from prior visit
             pv_labs = pv.get("extracted_results") or []
             if pv_labs:
@@ -1033,8 +1055,10 @@ async def download_report_endpoint(request):
         if content is None:
             return JSONResponse({"error": "Report file is missing"}, status_code=404)
         filename = urllib.parse.quote(rep["filename"], safe="")
-        return Response(content, media_type="application/octet-stream", headers={
-            "Content-Disposition": f"attachment; filename*=UTF-8''{filename}",
+        media_type = mimetypes.guess_type(rep["filename"])[0] or "application/octet-stream"
+        disposition = "inline" if media_type in {"application/pdf", "image/jpeg", "image/png"} else "attachment"
+        return Response(content, media_type=media_type, headers={
+            "Content-Disposition": f"{disposition}; filename*=UTF-8''{filename}",
             "Cache-Control": "no-store",
         })
     path = Path(rep["storage_path"])
@@ -1132,6 +1156,7 @@ routes = [
     Route("/api/patients/{patient_id}", get_patient, methods=["GET"]),
     Route("/api/intake", save_intake_endpoint, methods=["POST"]),
     Route("/api/intake/visit-reason", visit_reason_endpoint, methods=["POST"]),
+    Route("/api/doctor/translate-patient-text", translate_patient_text_endpoint, methods=["POST"]),
     Route("/api/intake/question", intake_question_endpoint, methods=["POST"]),
     Route("/api/vitals", save_vitals_endpoint, methods=["POST"]),
     Route("/api/reports/upload", upload_report_endpoint, methods=["POST"]),

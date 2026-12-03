@@ -7,6 +7,7 @@ import os
 import re
 import uuid
 from src.database.connection import get_db
+from src.services.clinical_text import clean_clinical_entry
 
 
 class PatientNameConflictError(ValueError):
@@ -794,9 +795,9 @@ def checkin_returning_patient(patient_id, verification_phone=None, db_path=None)
         last_pv = past_visits[0]
         last_intake = last_pv.get("intake") or {}
         prefill = {
-            "medical_conditions": last_intake.get("medical_conditions") or "",
-            "current_medications": last_intake.get("current_medications") or "",
-            "known_allergies": last_intake.get("known_allergies") or "",
+            "medical_conditions": clean_clinical_entry(last_intake.get("medical_conditions")),
+            "current_medications": clean_clinical_entry(last_intake.get("current_medications")),
+            "known_allergies": clean_clinical_entry(last_intake.get("known_allergies")),
             "previous_history": last_intake.get("previous_history") or ""
         }
 

@@ -3,12 +3,14 @@ from datetime import datetime
 import json
 import re
 from src.database.connection import get_db
+from src.services.clinical_text import clean_clinical_entry
 from src.services.patient_service import get_patient_history, log_audit
 
 
 _TEMPORAL_STOP_WORDS = {
-    "and", "the", "with", "from", "this", "that", "patient", "visit", "today",
-    "since", "having", "reported", "reports", "complaint", "follow", "check", "for",
+    "and", "the", "with", "from", "this", "that", "these", "those", "patient", "visit", "today",
+    "since", "have", "has", "had", "having", "been", "being", "am", "is", "are", "was", "were",
+    "does", "did", "doing", "reported", "reports", "complaint", "symptom", "symptoms", "follow", "check", "for",
     "day", "days", "week", "weeks", "month", "months", "hour", "hours", "mild",
     "moderate", "severe", "less", "than", "sensation", "current", "ongoing"
 }
@@ -216,14 +218,14 @@ def generate_clinical_summary(intake_data, vitals_data=None, extracted_labs=None
     today_text = " ".join(today_lines)
 
     # 3. RELEVANT HISTORY section
-    conditions = intake.get("medical_conditions", "").strip()
-    medications = intake.get("current_medications", "").strip()
+    conditions = clean_clinical_entry(intake.get("medical_conditions"))
+    medications = clean_clinical_entry(intake.get("current_medications"))
 
     # If current intake has no chronic conditions or medications, inherit from past visits / doctor records
     if (not conditions or conditions.lower() in ("none", "none declared")) and history:
         for pv in history:
             pv_in = pv.get("intake") or {}
-            pv_cond = pv_in.get("medical_conditions", "").strip()
+            pv_cond = clean_clinical_entry(pv_in.get("medical_conditions"))
             if pv_cond and pv_cond.lower() not in ("none", "none declared"):
                 conditions = f"{pv_cond} (on hospital record)"
                 break
@@ -231,7 +233,7 @@ def generate_clinical_summary(intake_data, vitals_data=None, extracted_labs=None
     if (not medications or medications.lower() in ("none", "none declared")) and history:
         for pv in history:
             pv_in = pv.get("intake") or {}
-            pv_med = pv_in.get("current_medications", "").strip()
+            pv_med = clean_clinical_entry(pv_in.get("current_medications"))
             pv_doc = pv.get("doctor_notes") or {}
             pv_plan = pv_doc.get("plan", "").strip()
             if pv_med and pv_med.lower() not in ("none", "none declared"):
@@ -246,6 +248,9 @@ def generate_clinical_summary(intake_data, vitals_data=None, extracted_labs=None
         history_bullets.append(conditions)
     if medications and medications.lower() not in ("none declared", "none"):
         history_bullets.append(f"On {medications}")
+    allergies = clean_clinical_entry(intake.get("known_allergies"))
+    if allergies and allergies.lower() not in ("none", "none declared", "no known allergies", "no known drug allergies"):
+        history_bullets.append(f"Allergy: {allergies}")
 
     # Prior diagnostics from current labs or past visit labs
     if labs:

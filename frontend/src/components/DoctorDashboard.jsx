@@ -6,13 +6,13 @@ import SummaryCard from './SummaryCard';
 const orderedActiveQueue = queue => [...queue]
   .filter(visit => String(visit.status || '').toLowerCase() !== 'completed')
   .sort((left, right) => {
-    const timeOrder = String(left.created_at || '').localeCompare(String(right.created_at || ''));
+    // Sort newest visits first so newly registered patients are immediately visible
+    const timeOrder = String(right.created_at || '').localeCompare(String(left.created_at || ''));
     if (timeOrder !== 0) return timeOrder;
     const leftToken = Number(String(left.token_number || '').replace(/\D/g, '')) || Number.MAX_SAFE_INTEGER;
     const rightToken = Number(String(right.token_number || '').replace(/\D/g, '')) || Number.MAX_SAFE_INTEGER;
-    return leftToken - rightToken;
-  })
-  .slice(0, 4);
+    return rightToken - leftToken;
+  });
 
 export default function DoctorDashboard({ onOpenPatientRecords, apiFetch = fetch }) {
   const [visits, setVisits] = useState([]);
@@ -325,7 +325,7 @@ export default function DoctorDashboard({ onOpenPatientRecords, apiFetch = fetch
 
   useEffect(() => {
     fetchVisits();
-    const timer = window.setInterval(fetchVisits, 60_000);
+    const timer = window.setInterval(fetchVisits, 5_000);
     return () => window.clearInterval(timer);
   }, []);
 
@@ -569,8 +569,28 @@ export default function DoctorDashboard({ onOpenPatientRecords, apiFetch = fetch
 
       {/* ORDERED OPD CONSULTATION QUEUE */}
       <div className="doctor-queue-panel">
-        <div className="doctor-queue-heading">
-          <div><Clock size={16} /><strong>Consultation queue</strong></div>
+        <div className="doctor-queue-heading" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Clock size={16} />
+            <strong>Consultation queue</strong>
+            <button
+              type="button"
+              onClick={fetchVisits}
+              title="Refresh consultation queue"
+              style={{
+                background: 'none',
+                border: 'none',
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                padding: '2px 6px',
+                borderRadius: 4,
+                color: '#2563eb',
+              }}
+            >
+              <RotateCcw size={14} />
+            </button>
+          </div>
           <span>{visits.length} {visits.length === 1 ? 'patient' : 'patients'} waiting</span>
         </div>
         <div className="queue-chips">
@@ -613,7 +633,7 @@ export default function DoctorDashboard({ onOpenPatientRecords, apiFetch = fetch
               <button type="button" className="btn-secondary" onClick={() => setDetailRetry(value => value + 1)}>Retry</button>
             </div>
           ) : (
-          <SummaryCard summary={visitData.summary} patient={patient} visit={visitData} symptomExtraction={visitData.symptom_extraction} />
+          <SummaryCard summary={visitData.summary} patient={patient} visit={visitData} symptomExtraction={visitData.symptom_extraction} apiFetch={apiFetch} />
           )}
         <div className="doctor-layout-grid">
           {/* LEFT / CENTER COLUMN */}
@@ -656,7 +676,7 @@ export default function DoctorDashboard({ onOpenPatientRecords, apiFetch = fetch
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '10px', marginTop: '14px', fontSize: '0.88rem' }}>
                 <div><strong>Comorbidities:</strong> {intake.medical_conditions || 'None declared'}</div>
                 <div><strong>Current Medicines:</strong> {intake.current_medications || 'None declared'}</div>
-                <div><strong>Known Allergies:</strong> <span style={{ color: intake.known_allergies?.toLowerCase().includes('allergy') || intake.known_allergies?.toLowerCase().includes('penicillin') ? '#dc2626' : 'inherit', fontWeight: 600 }}>{intake.known_allergies || 'Not recorded'}</span></div>
+                <div><strong>Known Allergies:</strong> <span style={{ color: intake.known_allergies && !/^(none|none declared|no known allergies|no known drug allergies)$/i.test(intake.known_allergies.trim()) ? '#dc2626' : 'inherit', fontWeight: 600 }}>{intake.known_allergies || 'Not recorded'}</span></div>
               </div>
               </div>
             </details>

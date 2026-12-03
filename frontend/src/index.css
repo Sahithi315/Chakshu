@@ -491,6 +491,8 @@ button, input, select, textarea {
 .clinical-chief-complaint { padding: 22px 24px 18px; }
 .clinical-section-label { color: #64748b; font-size: .72rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; margin-bottom: 6px; }
 .clinical-chief-text { max-width: 1000px; color: #0f172a; font-size: clamp(1.16rem, 2vw, 1.48rem); font-weight: 800; line-height: 1.35; letter-spacing: -.018em; }
+.clinical-patient-narrative { margin: 10px 0 0; max-width: 1100px; color: #334155; font-size: .9rem; line-height: 1.55; white-space: pre-wrap; }
+.clinical-patient-narrative strong { color: #475569; }
 .clinical-chief-complaint blockquote { margin-top: 9px; color: #475569; font-size: .91rem; border-left: 3px solid #93c5fd; padding-left: 11px; }
 .clinical-extracted-symptoms { margin-top: 12px; }
 .clinical-symptom-chips { display: flex; flex-wrap: wrap; gap: 6px; }

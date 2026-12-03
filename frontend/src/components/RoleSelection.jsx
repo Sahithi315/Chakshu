@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import OrbitImages from './OrbitImages';
 
 const orbitImages = Array.from({ length: 6 }, (_, index) => ({
-  src: '/assets/clinical-orbit-contact-sheet.png',
+  src: '/assets/clinical-orbit-contact-sheet.webp',
   alt: [
     'Doctor ready to support a consultation',
     'Doctor reviewing clinical information',

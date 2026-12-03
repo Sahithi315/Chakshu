@@ -206,7 +206,23 @@ const loadPatientFlow = () => {
   try { return JSON.parse(sessionStorage.getItem(FLOW_KEY) || 'null'); } catch { return null; }
 };
 
+function describeExtraction(extraction) {
+  const labs = extraction?.extracted_rows?.length || 0;
+  const medications = extraction?.extracted_medications || [];
+  const readable = medications.filter(item => item.medicine_name && !item.medicine_name.startsWith('Unclear')).length;
+  const parts = [];
+  if (readable) parts.push(`${readable} medication ${readable === 1 ? 'entry' : 'entries'} for doctor review`);
+  const unclear = medications.length - readable;
+  if (unclear) parts.push(`${unclear} unclear medication ${unclear === 1 ? 'entry' : 'entries'} for doctor review`);
+  if (labs) parts.push(`${labs} lab ${labs === 1 ? 'result' : 'results'} extracted`);
+  if (parts.length) return parts.join(' ? ');
+  if (extraction?.status === 'error') return 'OCR could not read this file';
+  return 'No medication or lab results could be read';
+}
+
+
 export default function PatientIntake({ activeStep = 1, onStepChange = () => {} }) {
+  const [allowGeminiOcr, setAllowGeminiOcr] = useState(false);
   const [savedFlow] = useState(loadPatientFlow);
   const step = activeStep;
   const setStep = onStepChange;
@@ -249,6 +265,7 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
   const [reason, setReason] = useState('');
   const [dictationLanguage, setDictationLanguage] = useState('en-IN');
   const [summarizingReason, setSummarizingReason] = useState(false);
+  const [recordingReason, setRecordingReason] = useState(false);
   const [reasonSummaryMessage, setReasonSummaryMessage] = useState('');
   const [symptoms, setSymptoms] = useState('');
   const [duration, setDuration] = useState('');
@@ -268,10 +285,7 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
       return 'en';
     }
   });
-<<<<<<< HEAD
   const tr = (text) => PATIENT_UI_TRANSLATIONS[selectedLanguage]?.[text] || text;
-=======
->>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
 
   // Sync selectedLanguage -> dictationLanguage & localStorage
   useEffect(() => {
@@ -291,12 +305,16 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
 
   // In-browser camera states
   const [isCameraActive, setIsCameraActive] = useState(false);
+  const [cameraReady, setCameraReady] = useState(false);
+  const [cameraStarting, setCameraStarting] = useState(false);
   const [cameraError, setCameraError] = useState(null);
   const [capturedBlob, setCapturedBlob] = useState(null);
   const [previewUrl, setPreviewUrl] = useState(null);
 
   const videoRef = useRef(null);
   const streamRef = useRef(null);
+  const cameraAttempt = useRef(0);
+  const photoUrls = useRef(new Set());
 
   useEffect(() => {
     if (activeStep > 1 && !visit) onStepChange(1);
@@ -307,27 +325,63 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
     setPatientToken(token);
   };
 
-  // Stop camera tracks helper
   const stopCamera = () => {
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((track) => track.stop());
-      streamRef.current = null;
-    }
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
-    }
+    cameraAttempt.current += 1;
+    streamRef.current?.getTracks().forEach(track => track.stop());
+    streamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
+    setCameraReady(false);
+    setCameraStarting(false);
     setIsCameraActive(false);
   };
 
-  // Cleanup on unmount
   useEffect(() => {
+    const urls = photoUrls.current;
     return () => {
-      stopCamera();
-      if (previewUrl) {
-        URL.revokeObjectURL(previewUrl);
-      }
+      cameraAttempt.current += 1;
+      streamRef.current?.getTracks().forEach(track => track.stop());
+      streamRef.current = null;
+      urls.forEach(url => URL.revokeObjectURL(url));
+      urls.clear();
     };
   }, []);
+
+  useEffect(() => {
+    if (!isCameraActive) return;
+    const video = videoRef.current;
+    const stream = streamRef.current;
+    if (!video || !stream) return;
+    let cancelled = false;
+    const showError = () => {
+      if (cancelled) return;
+      stopCamera();
+      setCameraError('The camera did not produce a preview. Try again or choose a photo from your device.');
+    };
+    const timer = setTimeout(showError, 8000);
+    const markReady = () => {
+      if (!cancelled && video.videoWidth && video.videoHeight && video.readyState >= 2) {
+        clearTimeout(timer);
+        setCameraReady(true);
+      }
+    };
+    video.addEventListener('playing', markReady);
+    video.srcObject = stream;
+    video.play().then(markReady, showError);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      video.removeEventListener('playing', markReady);
+      video.srcObject = null;
+    };
+  }, [isCameraActive]);
+
+  const stagePhoto = file => {
+    const url = URL.createObjectURL(file);
+    photoUrls.current.add(url);
+    setCapturedBlob(file);
+    setPreviewUrl(url);
+  };
 
   const copyMRNToClipboard = (mrn) => {
     if (navigator?.clipboard?.writeText && mrn) {
@@ -337,79 +391,80 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
     }
   };
 
-  // 1. In-browser camera start
   const startCamera = async () => {
+    stopCamera();
+    const attempt = cameraAttempt.current;
     setCameraError(null);
+    setCameraStarting(true);
     try {
-      if (!navigator?.mediaDevices?.getUserMedia) {
-        throw new Error('In-browser camera access is not supported by your browser. Please use the Device Camera button below.');
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error('Camera access is unavailable on this page. Choose or take a photo using your device instead.');
       }
-      stopCamera();
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: { ideal: 'environment' },
-          width: { ideal: 1920 },
-          height: { ideal: 1080 }
-        },
-        audio: false
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+        audio: false,
       });
-      streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
+      if (attempt !== cameraAttempt.current) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
       }
+      streamRef.current = stream;
       setIsCameraActive(true);
-    } catch (err) {
-      console.warn('Live camera access error:', err);
-      setCameraError(err.message || 'Camera permission was denied or camera is unavailable. Use the device camera app below.');
-      setIsCameraActive(false);
+    } catch (error) {
+      if (attempt !== cameraAttempt.current) return;
+      setCameraError(error.name === 'NotAllowedError'
+        ? 'Allow camera access in your browser, or choose a photo from your device.'
+        : error.message || 'Could not open the camera.');
+    } finally {
+      if (attempt === cameraAttempt.current) setCameraStarting(false);
     }
   };
 
-  // 2. Capture frame from video to canvas
   const handleCaptureSnapshot = () => {
-    if (!videoRef.current) return;
     const video = videoRef.current;
+    if (!cameraReady || !video?.videoWidth || !video.videoHeight || video.readyState < 2) return;
+    const attempt = cameraAttempt.current;
     const canvas = document.createElement('canvas');
-    canvas.width = video.videoWidth || 1280;
-    canvas.height = video.videoHeight || 720;
-    const ctx = canvas.getContext('2d');
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-
-    canvas.toBlob((blob) => {
-      if (!blob) return;
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const context = canvas.getContext('2d');
+    if (!context) {
       stopCamera();
-      setCapturedBlob(blob);
-      const url = URL.createObjectURL(blob);
-      setPreviewUrl(url);
+      setCameraError('Could not capture a photo. Try again or choose an image.');
+      return;
+    }
+    context.drawImage(video, 0, 0);
+    setCameraReady(false);
+    canvas.toBlob(blob => {
+      if (attempt !== cameraAttempt.current) return;
+      stopCamera();
+      if (blob) stagePhoto(blob);
+      else setCameraError('Could not capture a photo. Try again or choose an image.');
     }, 'image/jpeg', 0.92);
   };
 
-  // 3. Discard snapshot / Retake
   const handleDiscardSnapshot = () => {
     if (previewUrl) {
       URL.revokeObjectURL(previewUrl);
+      photoUrls.current.delete(previewUrl);
     }
     setCapturedBlob(null);
     setPreviewUrl(null);
-    startCamera();
+    setUploadStatus('');
   };
 
-  // 4. Staged mobile camera file input selection
-  const handleMobileCaptureFile = (file) => {
+  const handleMobileCaptureFile = file => {
     if (!file) return;
     stopCamera();
-    if (previewUrl) {
-      URL.revokeObjectURL(previewUrl);
-    }
-    setCapturedBlob(file);
-    setPreviewUrl(URL.createObjectURL(file));
+    handleDiscardSnapshot();
+    stagePhoto(file);
   };
 
   // 5. Upload staged captured image page
   const handleUploadCapturedPage = async () => {
     if (!capturedBlob || !patient || !visit) return;
     setIsUploading(true);
-    setUploadStatus('Uploading photographed document and running OCR extraction...');
+    setUploadStatus('Saving photo...');
     const pageNumber = uploadedPages.length + 1;
     const filename = `paper_report_page_${pageNumber}.jpg`;
 
@@ -418,6 +473,8 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
     formData.append('patient_id', patient.patient_id);
     formData.append('visit_id', visit.visit_id);
     formData.append('group_id', groupId);
+    formData.append('background_ocr', '1');
+    if (allowGeminiOcr) formData.append('gemini_ocr_allowed', '1');
 
     try {
       const res = await fetch('/api/reports/upload', {
@@ -427,15 +484,17 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
       });
       const data = await res.json();
       if (res.ok) {
-        const rowCount = data.extraction?.extracted_rows?.length || 0;
-        setUploadStatus(`✅ Page ${pageNumber} uploaded! Extracted ${rowCount} lab results.`);
+        const extractionLabel = data.status === 'queued' ? 'OCR queued'
+          : data.status === 'already_saved' ? 'Already on file'
+          : describeExtraction(data.extraction);
+        setUploadStatus(`✅ Page ${pageNumber} uploaded. ${extractionLabel}.`);
         setUploadedPages((prev) => [
           ...prev,
           {
             report_id: data.report?.report_id,
             filename,
             pageNumber,
-            rowsCount: rowCount,
+            extractionLabel,
             preview: previewUrl,
             status: data.extraction?.status || 'success'
           }
@@ -459,12 +518,14 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
   const handleDirectFileUpload = async (file) => {
     if (!file || !patient || !visit) return;
     setIsUploading(true);
-    setUploadStatus(`Uploading ${file.name} and extracting structured records...`);
+    setUploadStatus(`Uploading ${file.name} ...`);
     const formData = new FormData();
     formData.append('file', file);
     formData.append('patient_id', patient.patient_id);
     formData.append('visit_id', visit.visit_id);
     formData.append('group_id', groupId);
+    formData.append('background_ocr', '1');
+    if (allowGeminiOcr) formData.append('gemini_ocr_allowed', '1');
 
     try {
       const res = await fetch('/api/reports/upload', {
@@ -474,15 +535,17 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
       });
       const data = await res.json();
       if (res.ok) {
-        const rowCount = data.extraction?.extracted_rows?.length || 0;
-        setUploadStatus(`✅ ${file.name} uploaded! Extracted ${rowCount} lab results.`);
+        const extractionLabel = data.status === 'queued' ? 'OCR queued'
+          : data.status === 'already_saved' ? 'Already on file'
+          : describeExtraction(data.extraction);
+        setUploadStatus(`✅ ${file.name} uploaded. ${extractionLabel}.`);
         setUploadedPages((prev) => [
           ...prev,
           {
             report_id: data.report?.report_id,
             filename: file.name,
             pageNumber: prev.length + 1,
-            rowsCount: rowCount,
+            extractionLabel,
             status: data.extraction?.status || 'success'
           }
         ]);
@@ -635,8 +698,8 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
   };
 
   // 8. Submit Intake Questionnaire
-  async function summarizeReason() {
-    const description = symptoms.trim() || reason.trim();
+  async function summarizeReason(description) {
+    if (!description || !visit?.visit_id || !patientToken) return;
     setSummarizingReason(true);
     setReasonSummaryMessage('');
     try {
@@ -651,13 +714,9 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
       if (!symptoms.trim()) setSymptoms(description);
       setReasonSummaryMessage('Visit reason filled in. Review it before continuing.');
     } catch (error) {
-<<<<<<< HEAD
       setReasonSummaryMessage(selectedLanguage === 'en'
         ? (error.message || 'Could not summarize the description.')
         : 'Visit reason translation is unavailable. Please try again or enter the reason in English.');
-=======
-      setReasonSummaryMessage(error.message || 'Could not summarize the description.');
->>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
     } finally {
       setSummarizingReason(false);
     }
@@ -665,7 +724,7 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
 
   const handleSaveIntake = async (e) => {
     e.preventDefault();
-    if (summarizingReason) return;
+    if (summarizingReason || recordingReason) return;
     if (isSubmitting) return;
     if (!reason.trim()) {
       setIntakeError('Enter the main reason for your visit.');
@@ -739,20 +798,12 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
             <div style={{ fontWeight: 800, fontSize: '1rem', color: '#0f172a' }}>
               {selectedLanguage === 'hi' ? 'मरीज सेवा एवं चेक-इन' :
                selectedLanguage === 'kn' ? 'ರೋಗಿ ಸೇವೆ ಮತ್ತು ಚೆಕ್-ಇನ್' :
-<<<<<<< HEAD
                tr('Patient OPD Check-In')}
-=======
-               'Patient OPD Check-In'}
->>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
             </div>
             <div style={{ fontSize: '0.78rem', color: '#64748b' }}>
               {selectedLanguage === 'hi' ? 'स्मार्ट क्लिनिकल चैटबॉट और रिपोर्ट विश्लेषण' :
                selectedLanguage === 'kn' ? 'ಸ್ಮಾರ್ಟ್ ಕ್ಲಿನಿಕಲ್ ಚಾಟ್‌ಬಾಟ್ ಮತ್ತು ವರದಿ ವಿಶ್ಲೇಷಣೆ' :
-<<<<<<< HEAD
                tr('Smart Clinical Chatbot & Report Analysis')}
-=======
-               'Smart Clinical Chatbot & Report Analysis'}
->>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
             </div>
           </div>
         </div>
@@ -760,11 +811,7 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
         {/* Top-Right Language Selector (English / Hindi / Kannada) */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <span style={{ fontSize: '0.82rem', fontWeight: 700, color: '#334155' }}>
-<<<<<<< HEAD
             {tr('🌐 Language:')}
-=======
-            🌐 Language:
->>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
           </span>
           <select
             id="top-patient-language-selector"
@@ -1280,11 +1327,7 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
         <div className="card">
           <div className="card-title" style={{ position: 'relative' }}>
             <ClipboardList size={20} style={{ color: '#2563eb' }} />
-<<<<<<< HEAD
             <span>{tr('Step 2: Clinical Intake Questionnaire')}</span>
-=======
-            <span>Step 2: Clinical Intake Questionnaire</span>
->>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
             {/* Language selector — top-right of card header */}
             <select
               value={selectedLanguage}
@@ -1334,12 +1377,13 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
           {/* ── CHATBOT MODE (default) ── */}
           {intakeMode === 'chat' && !chatCompleted && (
             <ChatIntake
-              visit={visit}
+              key={visit?.visit_id}
               patientToken={patientToken}
               language={selectedLanguage}
               onComplete={(structuredIntake) => {
                 if (structuredIntake) {
                   if (structuredIntake.chief_complaint) setReason(structuredIntake.chief_complaint);
+                  if (structuredIntake.symptoms_description) setSymptoms(structuredIntake.symptoms_description);
                   if (structuredIntake.duration) setDuration(structuredIntake.duration);
                   if (structuredIntake.severity && structuredIntake.severity !== 'unspecified') setSeverity(structuredIntake.severity);
                   if (structuredIntake.associated_symptoms) setAssociated(structuredIntake.associated_symptoms);
@@ -1362,19 +1406,9 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
                 <CheckCircle2 size={18} color="#16a34a" />
                 <span>
                   <strong>
-<<<<<<< HEAD
                   {selectedLanguage === 'hi' ? 'आपकी जानकारी सहेज ली गई है।' : selectedLanguage === 'kn' ? 'ನಿಮ್ಮ ಮಾಹಿತಿ ಉಳಿಸಲಾಗಿದೆ.' : 'Your responses have been saved.'}
                   </strong>{' '}
                   {selectedLanguage === 'hi' ? 'रिपोर्ट अपलोड करने के लिए अगला बटन दबाएँ।' : selectedLanguage === 'kn' ? 'ವರದಿ ಅಪ್‌ಲೋಡ್ ಮಾಡಲು ಮುಂದೆ ಕ್ಲಿಕ್ ಮಾಡಿ.' : 'Click Next to upload your reports.'}
-=======
-                    {selectedLanguage === 'hi' ? 'आपकी जानकारी सहेज ली गई है।' :
-                     selectedLanguage === 'kn' ? 'ನಿಮ್ಮ ಮಾಹಿತಿ ಉಳಿಸಲಾಗಿದೆ.' :
-                     'Your responses have been saved.'}
-                  </strong>{' '}
-                  {selectedLanguage === 'hi' ? 'रिपोर्ट अपलोड करने के लिए अगला क्लिक करें।' :
-                   selectedLanguage === 'kn' ? 'ವರದಿ ಅಪ್‌ಲೋಡ್ ಮಾಡಲು ಮುಂದೆ ಕ್ಲಿಕ್ ಮಾಡಿ.' :
-                   'Click Next to upload your reports.'}
->>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
                 </span>
               </div>
               <div style={{ display: 'flex', gap: 12, justifyContent: 'flex-end' }}>
@@ -1396,13 +1430,10 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
           {intakeMode === 'form' && (
             <form onSubmit={handleSaveIntake}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-<<<<<<< HEAD
                 <span style={{ fontSize: '0.88rem', color: '#64748b' }}>{tr('Standard Intake Form')}</span>
-=======
-                <span style={{ fontSize: '0.88rem', color: '#64748b' }}>Standard Intake Form</span>
->>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
                 <button
                   type="button"
+                  disabled={recordingReason || summarizingReason}
                   onClick={() => setIntakeMode('chat')}
                   style={{
                     display: 'flex', alignItems: 'center', gap: 6,
@@ -1412,38 +1443,22 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
                   }}
                 >
                   <MessageCircle size={14} />
-<<<<<<< HEAD
                   <span>{tr('Switch to Chatbot')}</span>
                 </button>
               </div>
             <div className="form-group">
               <label className="form-label" htmlFor="visit-description">{tr('Describe why you came to the hospital')}</label>
-=======
-                  <span>Switch to Chatbot</span>
-                </button>
-              </div>
-            <div className="form-group">
-              <label className="form-label" htmlFor="visit-description">Describe why you came to the hospital</label>
->>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
               <textarea
                 id="visit-description"
                 className="form-textarea"
                 rows={3}
-<<<<<<< HEAD
                 placeholder={tr('Type or speak in your preferred language.')}
-=======
-                placeholder="Type or speak in your preferred language."
->>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
                 value={symptoms}
                 readOnly={summarizingReason}
                 onChange={(e) => setSymptoms(e.target.value)}
               />
               <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
-<<<<<<< HEAD
                 <label htmlFor="dictation-language">{tr('Microphone language')}</label>
-=======
-                <label htmlFor="dictation-language">Microphone language</label>
->>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
                 <select id="dictation-language" value={dictationLanguage}
                   onChange={(event) => setDictationLanguage(event.target.value)}>
                   <option value="en-IN" lang="en">English</option>
@@ -1451,19 +1466,25 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
                   <option value="kn-IN" lang="kn">ಕನ್ನಡ</option>
                   <option value="ta-IN" lang="ta">தமிழ்</option>
                 </select>
-                <DictationButton language={dictationLanguage} disabled={summarizingReason} onTranscript={(text) =>
-                  setSymptoms((previous) => [previous.trim(), text.trim()].filter(Boolean).join(' '))} />
+                <DictationButton
+                  language={dictationLanguage}
+                  continuous
+                  startLabel="Speak to fill form"
+                  stopLabel="Stop and summarize"
+                  disabled={summarizingReason || !visit?.visit_id || !patientToken}
+                  onListeningChange={setRecordingReason}
+                  onTranscript={text => {
+                    const description = [symptoms.trim(), text].filter(Boolean).join(' ');
+                    setSymptoms(description);
+                    summarizeReason(description);
+                  }}
+                />
               </div>
-<<<<<<< HEAD
               <small>{tr('Your browser may use an online speech service. Review the text before continuing.')}</small>
-=======
-              <small>Your browser may use an online speech service. Review the text before continuing.</small>
->>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
               <div style={{ marginTop: 8 }}>
                 <button type="button" className="btn-primary"
-                  disabled={summarizingReason || !(symptoms.trim() || reason.trim()) || !visit?.visit_id || !patientToken}
-                  onClick={summarizeReason}>
-<<<<<<< HEAD
+                  disabled={recordingReason || summarizingReason || !(symptoms.trim() || reason.trim()) || !visit?.visit_id || !patientToken}
+                  onClick={() => summarizeReason((symptoms || reason).trim())}>
                   {summarizingReason ? tr('Creating summary…') : tr('Fill in English visit reason')}
                 </button>
               </div>
@@ -1472,47 +1493,23 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
 
             <div className="form-group">
               <label className="form-label" htmlFor="visit-reason">{tr('Reason for your hospital visit (English) *')}</label>
-=======
-                  {summarizingReason ? 'Creating summary?' : 'Fill in English visit reason'}
-                </button>
-              </div>
-              <small>This sends your description to Google Gemini to create the English summary.</small>
-            </div>
-
-            <div className="form-group">
-              <label className="form-label" htmlFor="visit-reason">Reason for your hospital visit (English) *</label>
->>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
               <input
                 id="visit-reason"
                 type="text"
                 className="form-input"
-<<<<<<< HEAD
                 placeholder={tr('Use the summary button above or enter a short reason here.')}
-=======
-                placeholder="Use the summary button above or enter a short reason here."
->>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
                 value={reason}
-                readOnly={summarizingReason}
+                readOnly={summarizingReason || recordingReason}
                 onChange={(e) => setReason(e.target.value)}
                 maxLength={600}
                 required
               />
-<<<<<<< HEAD
               {reasonSummaryMessage && <p role="status">{tr(reasonSummaryMessage)}</p>}
-=======
-              {reasonSummaryMessage && <p role="status">{reasonSummaryMessage}</p>}
->>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
             </div>
 
             <details className="form-group" open>
               <summary>
-<<<<<<< HEAD
                 {tr('Optional follow-up questions')}
-=======
-                {selectedLanguage === 'hi' ? 'वैकल्पिक अनुवर्ती प्रश्न (Follow-up questions)' :
-                 selectedLanguage === 'kn' ? 'ಐಚ್ಛಿಕ ಅನುಸರಣಾ ಪ್ರಶ್ನೆಗಳು (Follow-up questions)' :
-                 'Optional follow-up questions'}
->>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
               </summary>
               <GuidedIntake
                 reason={reason || symptoms}
@@ -1602,6 +1599,11 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
             <div className="card-subtitle">
               {tr('Photograph paper prescriptions, lab printouts, or upload existing electronic documents.')}
             </div>
+
+            <label style={{ display: 'flex', gap: '8px', alignItems: 'baseline', marginBottom: '16px' }}>
+              <input type="checkbox" checked={allowGeminiOcr} onChange={event => setAllowGeminiOcr(event.target.checked)} />
+              <span>Allow Google Gemini to read my JPG or PDF if local OCR struggles. The document will be shared with Google, and any medication suggestions require doctor review.</span>
+            </label>
 
             {/* TWO CLEAR OPTIONS SELECTOR TABS */}
             <div style={{
@@ -1749,6 +1751,7 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
                       <button
                         type="button"
                         onClick={handleCaptureSnapshot}
+                        disabled={!cameraReady}
                         style={{
                           background: '#2563eb',
                           color: '#ffffff',
@@ -1811,6 +1814,12 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
                         disabled={isUploading}
                         style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
                       >
+                        <span>Remove photo</span>
+                      </button>
+                      <button type="button" className="btn-secondary" disabled={isUploading} onClick={() => {
+                        handleDiscardSnapshot();
+                        startCamera();
+                      }}>
                         <RefreshCw size={15} />
                         <span>{tr('Retake Photo')}</span>
                       </button>
@@ -1852,6 +1861,7 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
                         type="button"
                         className="btn-primary"
                         onClick={startCamera}
+                        disabled={cameraStarting}
                         style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}
                       >
                         <Camera size={16} />
@@ -1871,6 +1881,7 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
                           style={{ display: 'none' }}
                           onChange={(e) => {
                             if (e.target.files?.[0]) handleMobileCaptureFile(e.target.files[0]);
+                            e.target.value = '';
                           }}
                         />
                       </label>
@@ -1983,7 +1994,7 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
                         </span>
                       </div>
                       <div style={{ color: '#64748b', fontSize: '0.8rem' }}>
-                        {page.rowsCount} {tr('lab results extracted')}
+                        {page.extractionLabel || `${page.rowsCount || 0} ${tr('lab results extracted')}`}
                       </div>
                     </div>
                   ))}

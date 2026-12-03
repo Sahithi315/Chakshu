@@ -7,11 +7,14 @@ import uuid
 from pathlib import Path
 import asyncio
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 import json
 import logging
+import mimetypes
 import os
 import sys
+from threading import Lock
 import urllib.parse
 from urllib.error import URLError
 
@@ -39,6 +42,7 @@ from src.services.patient_service import (
     get_patient_complete_timeline, verify_and_get_returning_patient,
     normalize_patient_id
 )
+from src.services.prescription_gemini import recover_prescription
 from src.services.report_service import (
     store_and_register_report, get_reports_for_visit, get_reports_for_patient,
     get_report_by_id, get_cloud_report_content, report_processing_path, ReportValidationError
@@ -50,35 +54,33 @@ from src.services.doctor_service import (
 )
 from src.services.prescription_safety_service import check_prescription_safety
 from src.services.workflow_chat import TOPICS, workflow_answer
-<<<<<<< HEAD
 from src.services.clinical_text import clean_clinical_entry
 from src.services.intake_questions import (
     MAX_ANSWER_LENGTH, MAX_DESCRIPTION_LENGTH, MAX_FOLLOWUPS, QUESTIONS,
     next_question, summarize_visit_reason, translate_patient_text,
-=======
-from src.services.intake_questions import (
-    MAX_ANSWER_LENGTH, MAX_DESCRIPTION_LENGTH, MAX_FOLLOWUPS, QUESTIONS,
-    next_question, summarize_visit_reason,
->>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
 )
 from src.services.auth_service import (
-    authenticate_staff, create_staff_session, create_patient_session,
+    sign_in_staff, create_patient_session,
     get_staff_session, get_patient_session, revoke_staff_session
 )
 from src.services.chat_service import start_chat_session, handle_chat_message
-from src.services.summary_llm_enhance import enhance_summary_with_llm
+from src.services.summary_service import refresh_intake_summary
+from src.services.chat_service import get_legacy_chat_symptoms
 # Cached symptom extractor
 _extractor = None
+_extractor_lock = Lock()
 
 def get_extractor():
     global _extractor
     if _extractor is None:
-        from src.symptoms.infer import Extractor
-        model_path = ROOT / "models" / "modernbert_f100_s1"
-        if model_path.is_dir():
-            _extractor = Extractor(str(model_path), fallback_to_baseline=True)
-        else:
-            _extractor = Extractor(fallback_to_baseline=True)
+        with _extractor_lock:
+            if _extractor is None:
+                from src.symptoms.infer import Extractor
+                model_path = ROOT / "models" / "modernbert_f100_s1"
+                if model_path.is_dir():
+                    _extractor = Extractor(str(model_path), fallback_to_baseline=True)
+                else:
+                    _extractor = Extractor(fallback_to_baseline=True)
     return _extractor
 
 
@@ -90,7 +92,10 @@ def extract_symptom_text(text):
 
 async def warm_clinical_services():
     """Load the symptom model before the first doctor opens a patient."""
-    await asyncio.to_thread(get_extractor)
+    try:
+        await asyncio.to_thread(get_extractor)
+    except Exception as error:
+        logger.warning("Symptom model warmup failed (%s)", type(error).__name__)
 
 
 logger = logging.getLogger("uvicorn.error")
@@ -98,10 +103,16 @@ logger = logging.getLogger("uvicorn.error")
 
 @asynccontextmanager
 async def application_lifespan(app):
-    if database_url():
-        await asyncio.to_thread(init_db)
-    await warm_clinical_services()
-    yield
+    await asyncio.to_thread(init_db)
+    app.state.report_queue_wakeup = asyncio.Event()
+    report_worker = asyncio.create_task(run_report_queue(app.state.report_queue_wakeup))
+    warmup = asyncio.create_task(warm_clinical_services())
+    try:
+        yield
+    finally:
+        warmup.cancel()
+        report_worker.cancel()
+        await asyncio.gather(warmup, report_worker, return_exceptions=True)
 
 
 # ---------------- API HANDLERS ----------------
@@ -151,11 +162,12 @@ async def local_demo_password(request):
 
 async def staff_login(request):
     body = await request.json()
-    identity = authenticate_staff(body.get("username", ""), body.get("password", ""))
-    if not identity:
+    if not isinstance(body, dict):
         return JSONResponse({"error": "Invalid username or password"}, status_code=401)
-    token, expires_at = create_staff_session(identity["staff_id"])
-    return JSONResponse({"token": token, "expires_at": expires_at, "user": identity})
+    session = await asyncio.to_thread(sign_in_staff, body.get("username", ""), body.get("password", ""))
+    if not session:
+        return JSONResponse({"error": "Invalid username or password"}, status_code=401)
+    return JSONResponse(session)
 
 
 async def staff_me(request):
@@ -178,8 +190,8 @@ async def health(request):
         llm_status = []
     return JSONResponse({
         "status": "healthy",
-        "tesseract_available": is_tesseract_available(),
-        "model_mode": get_extractor().mode,
+        "tesseract_available": await asyncio.to_thread(is_tesseract_available),
+        "model_mode": _extractor.mode if _extractor is not None else "not_loaded",
         "database": "supabase_connected" if database_url() else "sqlite_connected",
         "llm_providers": llm_status,
     })
@@ -202,26 +214,34 @@ async def workflow_chat(request):
 
 async def list_visits(request):
     """Retrieve active visit queue."""
-    identity, error = require_staff(request, "doctor", "nurse")
+    identity, error = await asyncio.to_thread(require_staff, request, "doctor", "nurse")
     if error:
         return error
     needs_vitals = request.query_params.get("needs_vitals", "").lower() in {"1", "true", "yes"}
     if needs_vitals and identity["role"] != "nurse":
         return JSONResponse({"error": "The vitals queue is available to nursing staff only"}, status_code=403)
-    visits = get_active_visits(needs_vitals=needs_vitals)
+    visits = await asyncio.to_thread(get_active_visits, needs_vitals=identity["role"] == "nurse")
     return JSONResponse(visits)
 
 
 async def get_visit(request):
     """Get complete details for a specific visit."""
-    identity, error = require_staff(request, "doctor")
+    identity, error = await asyncio.to_thread(require_staff, request, "doctor")
     if error:
         return error
     visit_id = request.path_params["visit_id"]
-    data = get_visit_details(visit_id)
+    current_only = request.query_params.get("view") == "current"
+    data = await asyncio.to_thread(
+        get_visit_details, visit_id, repair_reports=False, full_history=not current_only,
+    )
     if not data:
         return JSONResponse({"error": "Visit not found"}, status_code=404)
     intake = data.get("intake") or {}
+    if intake.get("submitted_by") == "patient_chatbot":
+        original = await asyncio.to_thread(get_legacy_chat_symptoms, visit_id, data["patient_id"])
+        if original:
+            intake["symptoms_text"] = original
+            intake["reason_for_visit"] = original.splitlines()[0]
     symptom_source = ". ".join(
         str(value).strip()
         for value in (
@@ -231,14 +251,34 @@ async def get_visit(request):
         )
         if str(value or "").strip()
     )
-    data["symptom_extraction"] = extract_symptom_text(symptom_source) if symptom_source else {
-        "text": "", "symptoms": [], "durations": [], "severities": [], "extractor_mode": get_extractor().mode
+    data["symptom_extraction"] = await asyncio.to_thread(extract_symptom_text, symptom_source) if symptom_source else {
+        "text": "", "symptoms": [], "durations": [], "severities": [], "extractor_mode": _extractor.mode if _extractor is not None else None
     }
     if data.get("summary") is not None:
         data["summary"]["temporal_reasoning"] = build_temporal_reasoning(
             intake, data.get("vitals") or {}, data.get("past_visits") or []
         )
+    if current_only:
+        data["past_visit_count"] = len(data.pop("past_visits"))
     return JSONResponse(data)
+
+
+def load_visit_history(visit_id):
+    with get_db() as conn:
+        visit = conn.execute("SELECT patient_id FROM visits WHERE visit_id = ?", (visit_id,)).fetchone()
+        if visit is None:
+            return None
+        return get_patient_history(visit["patient_id"], exclude_visit_id=visit_id, conn=conn)
+
+
+async def get_visit_history(request):
+    identity, error = await asyncio.to_thread(require_staff, request, "doctor")
+    if error:
+        return error
+    history = await asyncio.to_thread(load_visit_history, request.path_params["visit_id"])
+    if history is None:
+        return JSONResponse({"error": "Visit not found"}, status_code=404)
+    return JSONResponse(history)
 
 
 async def search_patients(request):
@@ -321,38 +361,43 @@ async def register_patient_endpoint(request):
     if not phone or not name:
         return JSONResponse({"error": "Phone and Name are required"}, status_code=400)
 
+    def register():
+        with get_db() as conn:
+            patient, is_new = register_or_get_patient(
+                phone=phone, name=name, age=age, gender=gender, force_new=force_new,
+                confirm_existing=confirm_existing, conn=conn,
+            )
+            patient_id = patient["patient_id"]
+            visit = create_visit(patient_id, conn=conn)
+            visit_id = visit["visit_id"]
+            past_visits = [] if is_new else get_patient_history(
+                patient_id, exclude_visit_id=visit_id, conn=conn, audit=False,
+            )
+            if is_new:
+                summary = generate_clinical_summary({}, patient_info=patient)
+                save_summary(visit_id, patient_id, summary, conn=conn)
+                visit["summary"] = summary
+            else:
+                row = conn.execute(
+                    "SELECT summary_json FROM summaries WHERE visit_id = ?", (visit_id,),
+                ).fetchone()
+                if row:
+                    visit["summary"] = json.loads(row["summary_json"])
+                else:
+                    summary = generate_clinical_summary({}, returning_history=past_visits, patient_info=patient)
+                    save_summary(visit_id, patient_id, summary, conn=conn)
+                    visit["summary"] = summary
+            token, expires_at = create_patient_session(patient_id, visit_id, conn=conn)
+            return patient, is_new, visit, past_visits, token, expires_at
+
     try:
-        patient, is_new = register_or_get_patient(
-            phone=phone,
-            name=name,
-            age=age,
-            gender=gender,
-            force_new=force_new,
-            confirm_existing=confirm_existing
-        )
+        patient, is_new, visit, past_visits, patient_token, patient_token_expires_at = await asyncio.to_thread(register)
     except PatientNameConflictError as err:
         return JSONResponse({
             "status": "name_conflict",
             "error": str(err),
             "existing_patient": err.existing_patient
         }, status_code=409)
-
-    visit = create_visit(patient["patient_id"])
-    past_visits = get_patient_history(patient["patient_id"], exclude_visit_id=visit["visit_id"])
-
-    # Generate initial single summary card immediately (incorporates past doctor notes & records)
-    initial_summary = generate_clinical_summary(
-        intake_data={},
-        vitals_data={},
-        extracted_labs=[],
-        returning_history=past_visits,
-        patient_info=patient
-    )
-    save_summary(visit["visit_id"], patient["patient_id"], initial_summary)
-    visit["summary"] = initial_summary
-    patient_token, patient_token_expires_at = create_patient_session(
-        patient["patient_id"], visit["visit_id"]
-    )
 
     return JSONResponse({
         "status": "success",
@@ -388,7 +433,6 @@ async def visit_reason_endpoint(request):
     return JSONResponse({"reason": reason})
 
 
-<<<<<<< HEAD
 async def translate_patient_text_endpoint(request):
     """Translate patient-reported text on demand for an authenticated clinician."""
     identity, error = require_staff(request, "doctor")
@@ -409,8 +453,6 @@ async def translate_patient_text_endpoint(request):
     return JSONResponse({"translation": translation, "language": "en"})
 
 
-=======
->>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
 async def intake_question_endpoint(request):
     """Select a follow-up for the patient's current encounter."""
     try:
@@ -472,46 +514,29 @@ async def save_intake_endpoint(request):
 
     if not visit_id or not patient_id:
         return JSONResponse({"error": "visit_id and patient_id are required"}, status_code=400)
-    identity, error = require_patient(request, patient_id=patient_id, visit_id=visit_id)
+    identity, error = await asyncio.to_thread(require_patient, request, patient_id=patient_id, visit_id=visit_id)
     if error:
         return error
 
-    intake_id = save_intake(
-        visit_id=visit_id,
-        patient_id=patient_id,
-        reason_for_visit=body.get("reason_for_visit", ""),
-        symptoms_text=body.get("symptoms_text", ""),
-        duration=body.get("duration", ""),
-        severity=body.get("severity", ""),
-        associated_symptoms=body.get("associated_symptoms", ""),
-        conditions=body.get("medical_conditions", ""),
-        medications=body.get("current_medications", ""),
-        allergies=body.get("known_allergies", ""),
-        history=body.get("previous_history", ""),
-        submitted_by=body.get("submitted_by", "patient")
-    )
+    def save_form():
+        with get_db() as conn:
+            intake_id = save_intake(
+                visit_id=visit_id,
+                patient_id=patient_id,
+                reason_for_visit=body.get("reason_for_visit", ""),
+                symptoms_text=body.get("symptoms_text", ""),
+                duration=body.get("duration", ""),
+                severity=body.get("severity", ""),
+                associated_symptoms=body.get("associated_symptoms", ""),
+                conditions=body.get("medical_conditions", ""),
+                medications=body.get("current_medications", ""),
+                allergies=body.get("known_allergies", ""),
+                history=body.get("previous_history", ""),
+                submitted_by=body.get("submitted_by", "patient"), conn=conn
+            )
+            return intake_id, refresh_intake_summary(visit_id, patient_id, conn=conn)
 
-    # Re-generate and save clinical summary card
-    visit_data = get_visit_details(visit_id)
-    patient_data = find_patient_by_id(patient_id)
-    prior_history = get_patient_history(patient_id, exclude_visit_id=visit_id)
-
-    summary_payload = generate_clinical_summary(
-        intake_data=visit_data.get("intake"),
-        vitals_data=visit_data.get("vitals"),
-        extracted_labs=visit_data.get("extracted_results"),
-        returning_history=prior_history,
-        patient_info=patient_data
-    )
-    summary_payload = enhance_summary_with_llm(
-        base_summary=summary_payload,
-        intake=visit_data.get("intake") or {},
-        vitals=visit_data.get("vitals") or {},
-        labs=visit_data.get("extracted_results") or [],
-        history=prior_history,
-    )
-    save_summary(visit_id, patient_id, summary_payload)
-
+    intake_id, summary_payload = await asyncio.to_thread(save_form)
     return JSONResponse({
         "status": "success",
         "intake_id": intake_id,
@@ -586,26 +611,75 @@ async def upload_report_endpoint(request):
 
     if not file or not patient_id or not visit_id:
         return JSONResponse({"error": "file, patient_id, and visit_id are required"}, status_code=400)
-    identity, error = require_patient(request, patient_id=patient_id, visit_id=visit_id)
+    identity, error = await asyncio.to_thread(require_patient, request, patient_id=patient_id, visit_id=visit_id)
     if error:
         return error
 
     filename = file.filename
     content = await file.read()
-
+    background = form.get("background_ocr") == "1"
     try:
-        rep_rec, is_new = store_and_register_report(
-            file_bytes=content,
-            filename=filename,
-            patient_id=patient_id,
-            visit_id=visit_id,
-            group_id=group_id
+        report, is_new = await asyncio.to_thread(
+            store_and_register_report, content, filename, patient_id, visit_id, group_id,
+            queue_ocr=background, gemini_ocr_allowed=form.get("gemini_ocr_allowed") == "1",
         )
+    except ReportValidationError as error:
+        return JSONResponse({"error": str(error)}, status_code=400)
 
+    if background or report.get("extraction_status") in {"Queued", "Processing"}:
+        queued = report.get("extraction_status") in {"Queued", "Processing"}
+        if queued:
+            wakeup = getattr(request.app.state, "report_queue_wakeup", None)
+            if wakeup is not None:
+                wakeup.set()
+        return JSONResponse(
+            {"status": "queued" if queued else "already_saved", "report": report, "is_new": is_new},
+            status_code=202 if queued else 200,
+        )
+    return await asyncio.to_thread(extract_saved_report, report, is_new, content=content)
+
+
+def claim_queued_report():
+    cutoff = (datetime.now(timezone.utc) - timedelta(minutes=15)).strftime("%Y-%m-%d %H:%M:%S")
+    available = "(extraction_status = 'Queued' OR (extraction_status = 'Processing' AND ocr_claimed_at < ?))"
+    with get_db() as conn:
+        row = conn.execute(
+            f"""
+            UPDATE reports SET extraction_status = 'Processing', ocr_claimed_at = CURRENT_TIMESTAMP
+            WHERE id = (SELECT id FROM reports WHERE {available} ORDER BY id LIMIT 1)
+              AND {available}
+            RETURNING *
+            """, (cutoff, cutoff)
+        ).fetchone()
+        return dict(row) if row else None
+
+
+async def run_report_queue(wakeup):
+    """Process one saved report at a time in this worker."""
+    while True:
+        wakeup.clear()
+        try:
+            report = await asyncio.to_thread(claim_queued_report)
+            if report is not None:
+                await asyncio.to_thread(extract_saved_report, report, True)
+                continue
+        except Exception as error:
+            logger.warning("Report queue failed (%s)", type(error).__name__)
+        try:
+            await asyncio.wait_for(wakeup.wait(), timeout=15)
+        except asyncio.TimeoutError:
+            pass
+
+
+def extract_saved_report(rep_rec, is_new, *, content=None):
+    patient_id = rep_rec["patient_id"]
+    visit_id = rep_rec["visit_id"]
+    try:
         # Extract lab records, medications, and findings via structured PDF or OCR
         try:
-            with report_processing_path(rep_rec) as report_path:
+            with report_processing_path(rep_rec, content=content) as report_path:
                 extraction_res = process_report_file(str(report_path))
+                extraction_res = recover_prescription(rep_rec, report_path, extraction_res)
         except Exception as ocr_err:
             with get_db() as conn:
                 conn.execute(
@@ -704,9 +778,9 @@ async def upload_report_endpoint(request):
                 )
 
         # Recompile summary card
-        visit_data = get_visit_details(visit_id)
+        visit_data = get_visit_details(visit_id, repair_reports=False)
         patient_data = find_patient_by_id(patient_id)
-        prior_history = get_patient_history(patient_id, exclude_visit_id=visit_id)
+        prior_history = visit_data["past_visits"]
 
         summary_payload = generate_clinical_summary(
             intake_data=visit_data.get("intake"),
@@ -727,6 +801,12 @@ async def upload_report_endpoint(request):
     except ReportValidationError as e:
         return JSONResponse({"error": str(e)}, status_code=400)
     except Exception as e:
+        if rep_rec.get("extraction_status") == "Processing":
+            with get_db() as conn:
+                conn.execute(
+                    "UPDATE reports SET extraction_status = 'Failed', error_message = ? WHERE report_id = ? AND extraction_status = 'Processing'",
+                    (str(e), rep_rec["report_id"]),
+                )
         return JSONResponse({"error": f"Failed to upload report: {str(e)}"}, status_code=500)
 
 
@@ -776,7 +856,7 @@ async def save_decision_endpoint(request):
 
 async def save_notes_endpoint(request):
     """Save doctor consultation notes and complete visit."""
-    identity, error = require_staff(request, "doctor")
+    identity, error = await asyncio.to_thread(require_staff, request, "doctor")
     if error:
         return error
     body = await request.json()
@@ -784,43 +864,34 @@ async def save_notes_endpoint(request):
     patient_id = body.get("patient_id")
     clinical_notes = body.get("clinical_notes", "").strip()
     plan = body.get("plan", "").strip()
-    doctor_id = identity["staff_id"]
 
     if not visit_id or not patient_id or not clinical_notes:
         return JSONResponse({"error": "visit_id, patient_id, and clinical_notes are required"}, status_code=400)
 
-    save_doctor_notes(
-        visit_id=visit_id,
-        patient_id=patient_id,
-        clinical_notes=clinical_notes,
-        plan=plan,
-        doctor_id=doctor_id
-    )
+    def complete_visit():
+        with get_db() as conn:
+            if not save_doctor_notes(
+                visit_id, patient_id, clinical_notes, plan, identity["staff_id"], conn=conn,
+            ):
+                return None
+            row = conn.execute(
+                "SELECT summary_json FROM summaries WHERE visit_id = ?", (visit_id,),
+            ).fetchone()
+            return row["summary_json"] if row and row["summary_json"] else ""
 
-    # Re-generate and save updated summary for this visit reflecting completed doctor evaluation
-    visit_data = get_visit_details(visit_id)
-    patient_data = find_patient_by_id(patient_id)
-    prior_history = get_patient_history(patient_id, exclude_visit_id=visit_id)
-
-    summary_payload = generate_clinical_summary(
-        intake_data=visit_data.get("intake") or {},
-        vitals_data=visit_data.get("vitals") or {},
-        extracted_labs=visit_data.get("extracted_results") or [],
-        returning_history=prior_history,
-        patient_info=patient_data
-    )
-    save_summary(visit_id, patient_id, summary_payload)
-
-    return JSONResponse({
-        "status": "success",
-        "visit_status": "completed",
-        "summary": summary_payload
-    })
+    summary_json = await asyncio.to_thread(complete_visit)
+    if summary_json is None:
+        return JSONResponse({"error": "Visit not found for this patient"}, status_code=404)
+    try:
+        summary = json.loads(summary_json) if summary_json else None
+    except ValueError:
+        summary = None
+    return JSONResponse({"status": "success", "visit_status": "completed", "summary": summary})
 
 
 async def prescription_safety_endpoint(request):
     """Run non-autonomous checks on doctor-entered structured medicines."""
-    identity, error = require_staff(request, "doctor")
+    identity, error = await asyncio.to_thread(require_staff, request, "doctor")
     if error:
         return error
     body = await request.json()
@@ -831,7 +902,7 @@ async def prescription_safety_endpoint(request):
 
 async def chat_start_endpoint(request):
     """Start a chat session for the current visit. Returns first question."""
-    identity, error = require_patient(request)
+    identity, error = await asyncio.to_thread(require_patient, request)
     if error:
         return error
 
@@ -840,8 +911,7 @@ async def chat_start_endpoint(request):
 
     # Build known fields from patient history to skip unnecessary questions
     try:
-        patient_data = find_patient_by_id(patient_id)
-        prior_history = get_patient_history(patient_id, exclude_visit_id=visit_id)
+        prior_history = await asyncio.to_thread(get_patient_history, patient_id, exclude_visit_id=visit_id)
 
         # Extract known info from most recent visit
         conditions, medications, allergies = "", "", ""
@@ -879,13 +949,13 @@ async def chat_start_endpoint(request):
     except Exception:
         pass
 
-    result = start_chat_session(visit_id=visit_id, patient_id=patient_id, known=known, language=language)
+    result = await asyncio.to_thread(start_chat_session, visit_id, patient_id, known, language=language)
     return JSONResponse(result)
 
 
 async def chat_message_endpoint(request):
     """Submit a patient answer; receive next question or done signal."""
-    identity, error = require_patient(request)
+    identity, error = await asyncio.to_thread(require_patient, request)
     if error:
         return error
 
@@ -899,7 +969,10 @@ async def chat_message_endpoint(request):
     if not patient_text:
         return JSONResponse({"error": "message is required"}, status_code=400)
 
-    result = handle_chat_message(session_id=session_id, patient_text=patient_text, language=language)
+    result = await asyncio.to_thread(
+        handle_chat_message, session_id, patient_text, language=language,
+        patient_id=identity["patient_id"], visit_id=identity["visit_id"],
+    )
     return JSONResponse(result)
 
 
@@ -941,7 +1014,7 @@ async def lookup_patient_endpoint(request):
 
 async def get_patient_records_endpoint(request):
     """Retrieve full longitudinal profile and chronological visit timeline for Patient Records tab safely."""
-    identity, error = require_staff(request, "doctor")
+    identity, error = await asyncio.to_thread(require_staff, request, "doctor")
     if error:
         return error
     try:
@@ -952,7 +1025,7 @@ async def get_patient_records_endpoint(request):
 
         profile = await asyncio.to_thread(get_archive_profile, patient_id)
         if profile is None:
-            profile = get_patient_complete_timeline(patient_id)
+            profile = await asyncio.to_thread(get_patient_complete_timeline, patient_id)
         if not profile:
             return JSONResponse({"error": f"Patient record '{patient_id}' was not found in the hospital system"}, status_code=404)
         return JSONResponse(profile)
@@ -982,8 +1055,10 @@ async def download_report_endpoint(request):
         if content is None:
             return JSONResponse({"error": "Report file is missing"}, status_code=404)
         filename = urllib.parse.quote(rep["filename"], safe="")
-        return Response(content, media_type="application/octet-stream", headers={
-            "Content-Disposition": f"attachment; filename*=UTF-8''{filename}",
+        media_type = mimetypes.guess_type(rep["filename"])[0] or "application/octet-stream"
+        disposition = "inline" if media_type in {"application/pdf", "image/jpeg", "image/png"} else "attachment"
+        return Response(content, media_type=media_type, headers={
+            "Content-Disposition": f"{disposition}; filename*=UTF-8''{filename}",
             "Cache-Control": "no-store",
         })
     path = Path(rep["storage_path"])
@@ -1002,11 +1077,8 @@ async def download_report_region_endpoint(request):
             return error
     report_id = request.path_params["report_id"]
     rep = get_report_by_id(report_id)
-    if not rep:
+    if not rep or (identity.get("patient_id") and identity["patient_id"] != rep["patient_id"]):
         return JSONResponse({"error": "Report not found"}, status_code=404)
-    path = Path(rep["storage_path"])
-    if not path.exists():
-        return JSONResponse({"error": "Report file is missing from storage disk"}, status_code=404)
 
     try:
         rx = float(request.query_params.get("x", 0.0))
@@ -1016,11 +1088,30 @@ async def download_report_region_endpoint(request):
     except ValueError:
         return JSONResponse({"error": "Invalid region coordinates"}, status_code=400)
 
+    if not (0 <= rx <= 1 and 0 <= ry <= 1 and 0 < rw <= 1 and 0 < rh <= 1):
+        return JSONResponse({"error": "Invalid region coordinates"}, status_code=400)
     try:
+        page = int(request.query_params.get("page", 1))
+    except ValueError:
+        return JSONResponse({"error": "Invalid document page"}, status_code=400)
+    if not 1 <= page <= (rep.get("page_count") or 1):
+        return JSONResponse({"error": "Invalid document page"}, status_code=400)
+
+    def render_crop():
         import io
         from PIL import Image, ImageOps
-        with Image.open(path) as img:
-            img = ImageOps.exif_transpose(img).convert("RGB")
+
+        with report_processing_path(rep) as path:
+            if path.suffix.lower() == ".pdf":
+                import pypdfium2
+
+                with pypdfium2.PdfDocument(str(path)) as pdf:
+                    with pdf[page - 1] as pdf_page:
+                        with pdf_page.render(scale=2.5) as bitmap:
+                            img = bitmap.to_pil().convert("RGB")
+            else:
+                with Image.open(path) as source:
+                    img = ImageOps.exif_transpose(source).convert("RGB")
             iw, ih = img.size
             pad_x = max(14, int(iw * 0.02))
             pad_y = max(12, int(ih * 0.015))
@@ -1034,9 +1125,15 @@ async def download_report_region_endpoint(request):
                 crop = img.crop((x0, y0, x1, y1))
             buf = io.BytesIO()
             crop.save(buf, format="PNG")
-            return Response(content=buf.getvalue(), media_type="image/png")
-    except Exception as e:
-        return JSONResponse({"error": f"Unable to crop document region: {e}"}, status_code=500)
+            return buf.getvalue()
+
+    try:
+        crop = await asyncio.to_thread(render_crop)
+        return Response(crop, media_type="image/png", headers={"Cache-Control": "no-store"})
+    except FileNotFoundError:
+        return JSONResponse({"error": "Report file is missing"}, status_code=404)
+    except Exception:
+        return JSONResponse({"error": "Unable to preview this document region"}, status_code=422)
 
 
 # ---------------- ROUTE SETUP ----------------
@@ -1049,6 +1146,7 @@ routes = [
     Route("/api/auth/staff/me", staff_me, methods=["GET"]),
     Route("/api/auth/staff/logout", staff_logout, methods=["POST"]),
     Route("/api/visits", list_visits, methods=["GET"]),
+    Route("/api/visits/{visit_id}/history", get_visit_history, methods=["GET"]),
     Route("/api/visits/{visit_id}", get_visit, methods=["GET"]),
     Route("/api/patients", search_patients, methods=["GET"]),
     Route("/api/patients/register", register_patient_endpoint, methods=["POST"]),
@@ -1058,10 +1156,7 @@ routes = [
     Route("/api/patients/{patient_id}", get_patient, methods=["GET"]),
     Route("/api/intake", save_intake_endpoint, methods=["POST"]),
     Route("/api/intake/visit-reason", visit_reason_endpoint, methods=["POST"]),
-<<<<<<< HEAD
     Route("/api/doctor/translate-patient-text", translate_patient_text_endpoint, methods=["POST"]),
-=======
->>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
     Route("/api/intake/question", intake_question_endpoint, methods=["POST"]),
     Route("/api/vitals", save_vitals_endpoint, methods=["POST"]),
     Route("/api/reports/upload", upload_report_endpoint, methods=["POST"]),

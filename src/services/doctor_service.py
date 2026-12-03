@@ -160,6 +160,13 @@ def record_doctor_decision(visit_id, patient_id, item_id, part_type, decision, c
 def save_doctor_notes(visit_id, patient_id, clinical_notes, plan=None, doctor_id="DOC-01", db_path=None, conn=None):
     """Save doctor's consultation notes and clinical assessment."""
     def _do_save(c):
+        visit = c.execute(
+            """UPDATE visits SET status = 'completed'
+               WHERE visit_id = ? AND patient_id = ? RETURNING visit_id""",
+            (visit_id, patient_id),
+        ).fetchone()
+        if not visit:
+            return False
         c.execute(
             """
             INSERT INTO doctor_notes (visit_id, patient_id, doctor_id, clinical_notes, plan, updated_at)
@@ -172,21 +179,19 @@ def save_doctor_notes(visit_id, patient_id, clinical_notes, plan=None, doctor_id
             """,
             (visit_id, patient_id, doctor_id, clinical_notes, plan)
         )
-        c.execute(
-            "UPDATE visits SET status = 'completed' WHERE visit_id = ?",
-            (visit_id,)
-        )
         log_audit(
             "doctor", "save_consultation_notes", patient_id, visit_id=visit_id,
             details="Recorded clinical notes and marked visit completed",
             conn=c
         )
 
+        return True
+
     if conn is not None:
-        _do_save(conn)
+        return _do_save(conn)
     else:
         with get_db(db_path) as c:
-            _do_save(c)
+            return _do_save(c)
 
 
 def get_longitudinal_labs(patient_id, db_path=None):

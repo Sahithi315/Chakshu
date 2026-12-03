@@ -4,7 +4,7 @@ import json
 import re
 from src.database.connection import get_db
 from src.services.clinical_text import clean_clinical_entry
-from src.services.patient_service import log_audit
+from src.services.patient_service import get_patient_history, log_audit
 
 
 _TEMPORAL_STOP_WORDS = {
@@ -429,6 +429,23 @@ def generate_clinical_summary(intake_data, vitals_data=None, extracted_labs=None
         "concise_brief": today_text
     }
     return payload
+
+
+def refresh_intake_summary(visit_id, patient_id, *, conn):
+    """Build the brief from current evidence without opening the full visit or running OCR."""
+    patient = conn.execute("SELECT * FROM patients WHERE patient_id = ?", (patient_id,)).fetchone()
+    intake = conn.execute("SELECT * FROM intakes WHERE visit_id = ?", (visit_id,)).fetchone()
+    vitals = conn.execute("SELECT * FROM vitals WHERE visit_id = ?", (visit_id,)).fetchone()
+    labs = conn.execute(
+        "SELECT * FROM extracted_results WHERE visit_id = ? ORDER BY id", (visit_id,),
+    ).fetchall()
+    history = get_patient_history(patient_id, exclude_visit_id=visit_id, conn=conn, audit=False)
+    summary = generate_clinical_summary(
+        dict(intake or {}), dict(vitals or {}), [dict(row) for row in labs],
+        returning_history=history, patient_info=dict(patient or {}),
+    )
+    save_summary(visit_id, patient_id, summary, conn=conn)
+    return summary
 
 
 def save_summary(visit_id, patient_id, summary_payload, db_path=None, conn=None):

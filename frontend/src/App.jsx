@@ -1,15 +1,16 @@
-import React from 'react';
+import React, { lazy, Suspense } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './auth/AuthContext';
 import Navbar from './components/Navbar';
 import RoleSelection from './components/RoleSelection';
 import StaffLogin from './components/StaffLogin';
-import DoctorDashboard from './components/DoctorDashboard';
-import PatientRecords from './components/PatientRecords';
-import PatientIntake from './components/PatientIntake';
-import NurseStation from './components/NurseStation';
 import AnimatedContent from './components/AnimatedContent';
-import WorkflowChat from './components/WorkflowChat';
+
+const DoctorDashboard = lazy(() => import('./components/DoctorDashboard'));
+const PatientRecords = lazy(() => import('./components/PatientRecords'));
+const PatientIntake = lazy(() => import('./components/PatientIntake'));
+const NurseStation = lazy(() => import('./components/NurseStation'));
+const WorkflowChat = lazy(() => import('./components/WorkflowChat'));
 
 function ProtectedRoute({ role, children }) {
   const { user, loading } = useAuth();
@@ -39,11 +40,11 @@ function AppRoutes() {
   const location = useLocation();
   return <div className="app-container">
     <Navbar />
-    <main><AnimatedContent
+    <main><Suspense fallback={<div className="route-loading" role="status">Loading workspace...</div>}><AnimatedContent
       key={location.pathname}
       distance={34}
       direction="vertical"
-      duration={0.62}
+      duration={location.pathname === '/staff/login' ? 0 : 0.62}
       ease="power3.out"
       blur={0}
       stagger={0.07}
@@ -60,8 +61,8 @@ function AppRoutes() {
       <Route path="/doctor/records/:patientId" element={<ProtectedRoute role="doctor"><RecordsFromRoute apiFetch={apiFetch} onBack={() => navigate('/doctor/queue')} /></ProtectedRoute>} />
       <Route path="/nurse/queue" element={<ProtectedRoute role="nurse"><NurseStation apiFetch={apiFetch} user={user} /></ProtectedRoute>} />
       <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes></AnimatedContent></main>
-    {user && location.pathname !== '/' && !location.pathname.startsWith('/patient/') && <WorkflowChat apiFetch={apiFetch} />}
+    </Routes></AnimatedContent></Suspense></main>
+    {user && location.pathname !== '/' && !location.pathname.startsWith('/patient/') && <Suspense fallback={null}><WorkflowChat apiFetch={apiFetch} /></Suspense>}
   </div>;
 }
 

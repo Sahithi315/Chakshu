@@ -59,7 +59,7 @@ def sanitize_filename(filename):
     return clean[:80] if clean else "document"
 
 
-def store_and_register_report(file_bytes, filename, patient_id, visit_id, group_id=None, db_path=None, conn=None):
+def store_and_register_report(file_bytes, filename, patient_id, visit_id, group_id=None, db_path=None, conn=None, *, queue_ocr=False, gemini_ocr_allowed=False):
     """Validate, deduplicate, securely store on disk, and register report in the database."""
     ext = validate_file(file_bytes, filename)
     clean_name = sanitize_filename(filename)
@@ -106,10 +106,11 @@ def store_and_register_report(file_bytes, filename, patient_id, visit_id, group_
 
         c.execute(
             """
-            INSERT INTO reports (report_id, patient_id, visit_id, group_id, filename, file_type, file_hash, storage_path, page_count)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO reports (report_id, patient_id, visit_id, group_id, filename, file_type, file_hash, storage_path, page_count, extraction_status, gemini_ocr_allowed)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (report_id, patient_id, visit_id, logical_group, clean_name, file_type, file_hash, storage_path, page_count)
+            (report_id, patient_id, visit_id, logical_group, clean_name, file_type, file_hash, storage_path, page_count,
+             "Queued" if queue_ocr else "Completed", int(gemini_ocr_allowed))
         )
 
         if cloud:
@@ -170,12 +171,13 @@ def get_cloud_report_content(report_id, conn=None):
 
 
 @contextmanager
-def report_processing_path(report, conn=None):
+def report_processing_path(report, conn=None, *, content=None):
     if report["storage_path"]:
         yield Path(report["storage_path"])
         return
 
-    content = get_cloud_report_content(report["report_id"], conn=conn)
+    if content is None:
+        content = get_cloud_report_content(report["report_id"], conn=conn)
     if content is None:
         raise FileNotFoundError("Report content is missing")
     with TemporaryDirectory() as directory:

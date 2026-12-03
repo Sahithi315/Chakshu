@@ -292,6 +292,9 @@ def init_postgres():
             "extraction_status TEXT DEFAULT 'Completed'",
             "findings_count INTEGER DEFAULT 0",
             "error_message TEXT",
+            "ocr_claimed_at TIMESTAMP",
+            "gemini_ocr_allowed INTEGER DEFAULT 0",
+            "gemini_ocr_attempted INTEGER DEFAULT 0",
         ):
             db.execute("ALTER TABLE reports ADD COLUMN IF NOT EXISTS " + definition)
         for definition in (
@@ -347,6 +350,11 @@ def init_db(db_path=None):
             conn.execute("ALTER TABLE reports ADD COLUMN findings_count INTEGER DEFAULT 0")
         if "error_message" not in report_cols:
             conn.execute("ALTER TABLE reports ADD COLUMN error_message TEXT")
+        for column in ("gemini_ocr_allowed", "gemini_ocr_attempted"):
+            if column not in report_cols:
+                conn.execute(f"ALTER TABLE reports ADD COLUMN {column} INTEGER DEFAULT 0")
+        if "ocr_claimed_at" not in report_cols:
+            conn.execute("ALTER TABLE reports ADD COLUMN ocr_claimed_at TIMESTAMP")
 
         # Auto-migrate extracted_medications columns
         med_cols = [c[1] for c in conn.execute("PRAGMA table_info(extracted_medications)").fetchall()]

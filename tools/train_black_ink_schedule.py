@@ -2,16 +2,21 @@
 from argparse import ArgumentParser
 from itertools import product
 from pathlib import Path
+import sys
 
 import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from sklearn.svm import LinearSVC
 
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from src.services.ocr_schedule import schedule_features as features
+
 
 SCHEDULES = tuple("-".join(slots) for slots in product("01", repeat=3) if "1" in slots)
 TRAIN_FONTS = ("Inkfree.ttf", "segoesc.ttf", "FRSCRIPT.TTF", "LHANDW.TTF")
-HOG = cv2.HOGDescriptor((96, 32), (16, 16), (8, 8), (8, 8), 9)
+
 
 # Coordinates are manually checked boxes in the synthetic images. The holdout
 # pages and holdout font are excluded from every training augmentation.
@@ -46,17 +51,6 @@ def black_ink(gray):
     return cv2.compare(cv2.subtract(background, gray), 22, cv2.CMP_GE)
 
 
-def features(mask):
-    ys, xs = np.where(mask > 0)
-    canvas = np.zeros((32, 96), dtype=np.uint8)
-    if len(xs):
-        crop = mask[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
-        height, width = crop.shape
-        scale = min(88 / width, 26 / height)
-        resized = cv2.resize(crop, (max(1, round(width * scale)), max(1, round(height * scale))))
-        y, x = (32 - resized.shape[0]) // 2, (96 - resized.shape[1]) // 2
-        canvas[y:y + resized.shape[0], x:x + resized.shape[1]] = resized
-    return HOG.compute(canvas).ravel()
 
 
 def augment(mask, rng):

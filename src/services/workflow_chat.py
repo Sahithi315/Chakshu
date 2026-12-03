@@ -1,15 +1,10 @@
 """Gemini answers to fixed questions about the Chakshu workflow."""
 
 import json
-<<<<<<< HEAD
+import os
 import time
-import os
-from urllib.parse import quote
 from urllib.error import HTTPError
-=======
-import os
 from urllib.parse import quote
->>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
 from urllib.request import Request, urlopen
 
 from dotenv import dotenv_values
@@ -33,35 +28,44 @@ def workflow_answer(topic):
     )
 
 
-def gemini_text(prompt, *, generation_config=None):
+def gemini_text(prompt, *, generation_config=None, timeout=12, model_name=None, document=None):
     settings = {**dotenv_values(ROOT / ".env"), **os.environ}
-    key = settings.get("GEMINI_API_KEY")
-    if not key:
+    keys = tuple(dict.fromkeys(
+        value.strip()
+        for name in ("GEMINI_API_KEY", "GEMINI_FALLBACK_API_KEY")
+        if (value := settings.get(name, "")) and value.strip()
+    ))
+    if not keys:
         raise ValueError("Gemini is not configured")
-    model = quote(settings.get("GEMINI_MODEL") or "gemini-3.5-flash-lite", safe="")
+    model = quote(model_name or settings.get("GEMINI_MODEL") or "gemini-3.5-flash-lite", safe="")
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": generation_config or {"maxOutputTokens": 256},
     }
-    request = Request(
-        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-        data=json.dumps(payload).encode(),
-        headers={"Content-Type": "application/json", "x-goog-api-key": key},
-    )
-<<<<<<< HEAD
-    for attempt in range(2):
+    if document:
+        from base64 import b64encode
+
+        mime_type, content = document
+        payload["contents"][0]["parts"].append({
+            "inlineData": {"mimeType": mime_type, "data": b64encode(content).decode("ascii")}
+        })
+    body = json.dumps(payload).encode()
+    deadline = time.monotonic() + timeout
+    for index, key in enumerate(keys):
+        request = Request(
+            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+            data=body,
+            headers={"Content-Type": "application/json", "x-goog-api-key": key},
+        )
         try:
-            with urlopen(request, timeout=12) as response:
+            with urlopen(request, timeout=max(0.001, deadline - time.monotonic())) as response:
                 data = json.load(response)
-            break
         except HTTPError as error:
-            if error.code not in {429, 500, 502, 503, 504} or attempt == 1:
+            if error.code != 429 or index == len(keys) - 1 or time.monotonic() >= deadline:
                 raise
-            time.sleep(0.5)
-=======
-    with urlopen(request, timeout=12) as response:
-        data = json.load(response)
->>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
+            error.close()
+        else:
+            break
     candidates = data.get("candidates") or []
     parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
     answer = " ".join(part.get("text", "") for part in parts if not part.get("thought")).strip()

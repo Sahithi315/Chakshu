@@ -627,6 +627,18 @@ export default function DoctorDashboard({ onOpenPatientRecords, apiFetch = fetch
 
       {visitData ? (
         <div className="doctor-consultation-view">
+          {onOpenPatientRecords && visitData.patient_id && (
+            <div className="doctor-history-actions">
+              <button
+                type="button"
+                onClick={() => onOpenPatientRecords(visitData.patient_id)}
+                className="btn-secondary"
+              >
+                <FolderArchive size={16} />
+                <span>Open Patient Records</span>
+              </button>
+            </div>
+          )}
           {visitError ? (
             <div className="clinical-brief clinical-brief-empty" role="alert">
               <strong>Could not load the clinical brief.</strong>
@@ -1311,20 +1323,6 @@ export default function DoctorDashboard({ onOpenPatientRecords, apiFetch = fetch
                 <span><strong>Past consultations</strong><small>{pastCount} earlier visit{pastCount === 1 ? '' : 's'}</small></span>
               </summary>
               <div className="doctor-detail-body">
-              <div className="doctor-history-actions">
-
-                {onOpenPatientRecords && visitData.patient_id && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenPatientRecords(visitData.patient_id)}
-                    className="btn-secondary"
-                    style={{ fontSize: '0.8rem', padding: '6px 12px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-                  >
-                    <FolderArchive size={14} />
-                    <span>View Full History in Patient Records</span>
-                  </button>
-                )}
-              </div>
               <div className="card-subtitle">
                 Historical doctor writings, diagnosed problems, and previous treatment plans on record for this patient.
               </div>

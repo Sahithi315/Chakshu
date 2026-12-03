@@ -309,14 +309,16 @@ def get_active_visits(db_path=None, needs_vitals=None):
     """Show each patient's latest live visit in the staff queue."""
     with get_db(db_path) as conn:
         status_filter = "WHERE v.status != 'completed'"
-        if needs_vitals is not None:
-            completion_check = "NOT EXISTS" if needs_vitals else "EXISTS"
-            status_filter += f"""
-              AND {completion_check} (
-                  SELECT 1 FROM nurse_queue_completions nqc
-                  WHERE nqc.visit_id = v.visit_id
-              )
-            """
+        nurse_completion = """EXISTS (
+            SELECT 1 FROM nurse_queue_completions nqc WHERE nqc.visit_id = v.visit_id
+        )"""
+        if needs_vitals is True:
+            status_filter += f" AND NOT {nurse_completion}"
+        elif needs_vitals is False:
+            status_filter += f""" AND ({nurse_completion} OR EXISTS (
+                SELECT 1 FROM document_findings df
+                WHERE df.visit_id = v.visit_id AND df.finding_id LIKE 'FROSTBITE-CHECKIN-%'
+            ))"""
         rows = conn.execute(
             f"""
             WITH ranked_visits AS (
@@ -346,7 +348,11 @@ def sync_unprocessed_reports(visit_id, conn):
     rep_rows = conn.execute("SELECT * FROM reports WHERE visit_id = ?", (visit_id,)).fetchall()
     for r in rep_rows:
         r_dict = dict(r)
-        if r_dict.get("extraction_status") in {"Queued", "Processing"} or r_dict.get("ocr_claimed_at"):
+        if (
+            r_dict.get("extraction_status") in {"Queued", "Processing"}
+            or r_dict.get("ocr_claimed_at")
+            or (r_dict.get("doc_type") == "Care Note" and r_dict.get("extraction_status") == "Completed")
+        ):
             continue
         rid = r_dict["report_id"]
 

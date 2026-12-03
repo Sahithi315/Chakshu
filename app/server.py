@@ -362,6 +362,8 @@ async def register_patient_endpoint(request):
         return JSONResponse({"error": "Phone and Name are required"}, status_code=400)
 
     def register():
+        from src.services.checkin_care_note import attach_checkin_care_note
+
         with get_db() as conn:
             patient, is_new = register_or_get_patient(
                 phone=phone, name=name, age=age, gender=gender, force_new=force_new,
@@ -388,6 +390,10 @@ async def register_patient_endpoint(request):
                     save_summary(visit_id, patient_id, summary, conn=conn)
                     visit["summary"] = summary
             token, expires_at = create_patient_session(patient_id, visit_id, conn=conn)
+            attach_checkin_care_note(
+                patient, visit_id, conn=conn,
+                enabled=os.environ.get("CHAKSHU_LOCAL_CHECKIN_CARE_NOTE") == "1",
+            )
             return patient, is_new, visit, past_visits, token, expires_at
 
     try:
@@ -552,53 +558,41 @@ async def save_vitals_endpoint(request):
 
     if not visit_id or not patient_id:
         return JSONResponse({"error": "visit_id and patient_id are required"}, status_code=400)
-    identity, error = require_staff(request, "nurse")
+    identity, error = await asyncio.to_thread(require_staff, request, "nurse")
     if error:
         return error
 
-    record_vitals(
-        visit_id=visit_id,
-        patient_id=patient_id,
-        bp_systolic=body.get("bp_systolic"),
-        bp_diastolic=body.get("bp_diastolic"),
-        heart_rate=body.get("heart_rate"),
-        temperature=body.get("temperature"),
-        spo2=body.get("spo2"),
-        blood_sugar=body.get("blood_sugar"),
-        recorded_by=identity["staff_id"]
-    )
+    def save():
+        with get_db() as conn:
+            visit = conn.execute(
+                "SELECT patient_id FROM visits WHERE visit_id = ?", (visit_id,),
+            ).fetchone()
+            if not visit or visit["patient_id"] != patient_id:
+                return None
+            record_vitals(
+                visit_id=visit_id, patient_id=patient_id,
+                bp_systolic=body.get("bp_systolic"), bp_diastolic=body.get("bp_diastolic"),
+                heart_rate=body.get("heart_rate"), temperature=body.get("temperature"),
+                spo2=body.get("spo2"), blood_sugar=body.get("blood_sugar"),
+                recorded_by=identity["staff_id"], conn=conn,
+            )
+            conn.execute(
+                """
+                INSERT INTO nurse_queue_completions (visit_id, patient_id, recorded_by)
+                VALUES (?, ?, ?)
+                ON CONFLICT(visit_id) DO UPDATE SET
+                    patient_id = excluded.patient_id,
+                    recorded_by = excluded.recorded_by,
+                    completed_at = CURRENT_TIMESTAMP
+                """,
+                (visit_id, patient_id, identity["staff_id"]),
+            )
+            return refresh_intake_summary(visit_id, patient_id, conn=conn)
 
-    with get_db() as conn:
-        conn.execute(
-            """
-            INSERT INTO nurse_queue_completions (visit_id, patient_id, recorded_by)
-            VALUES (?, ?, ?)
-            ON CONFLICT(visit_id) DO UPDATE SET
-                patient_id = excluded.patient_id,
-                recorded_by = excluded.recorded_by,
-                completed_at = CURRENT_TIMESTAMP
-            """,
-            (visit_id, patient_id, identity["staff_id"])
-        )
-
-    # Re-generate and save clinical summary card
-    visit_data = get_visit_details(visit_id)
-    patient_data = find_patient_by_id(patient_id)
-    prior_history = get_patient_history(patient_id, exclude_visit_id=visit_id)
-
-    summary_payload = generate_clinical_summary(
-        intake_data=visit_data.get("intake"),
-        vitals_data=visit_data.get("vitals"),
-        extracted_labs=visit_data.get("extracted_results"),
-        returning_history=prior_history,
-        patient_info=patient_data
-    )
-    save_summary(visit_id, patient_id, summary_payload)
-
-    return JSONResponse({
-        "status": "success",
-        "summary": summary_payload
-    })
+    summary = await asyncio.to_thread(save)
+    if summary is None:
+        return JSONResponse({"error": "Visit not found"}, status_code=404)
+    return JSONResponse({"status": "success", "summary": summary})
 
 
 async def upload_report_endpoint(request):
@@ -625,6 +619,9 @@ async def upload_report_endpoint(request):
         )
     except ReportValidationError as error:
         return JSONResponse({"error": str(error)}, status_code=400)
+
+    if not is_new and report.get("doc_type") == "Care Note" and report.get("extraction_status") == "Completed":
+        return JSONResponse({"status": "already_saved", "report": report, "is_new": False})
 
     if background or report.get("extraction_status") in {"Queued", "Processing"}:
         queued = report.get("extraction_status") in {"Queued", "Processing"}
@@ -987,9 +984,16 @@ async def checkin_returning_endpoint(request):
 
     try:
         result = checkin_returning_patient(patient_id, verification_phone=phone or None)
-        token, expires_at = create_patient_session(
-            result["patient"]["patient_id"], result["visit"]["visit_id"]
-        )
+        from src.services.checkin_care_note import attach_checkin_care_note
+
+        with get_db() as conn:
+            token, expires_at = create_patient_session(
+                result["patient"]["patient_id"], result["visit"]["visit_id"], conn=conn,
+            )
+            attach_checkin_care_note(
+                result["patient"], result["visit"]["visit_id"], conn=conn,
+                enabled=os.environ.get("CHAKSHU_LOCAL_CHECKIN_CARE_NOTE") == "1",
+            )
         result["patient_token"] = token
         result["patient_token_expires_at"] = expires_at
         return JSONResponse(result)

@@ -268,7 +268,10 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
       return 'en';
     }
   });
+<<<<<<< HEAD
   const tr = (text) => PATIENT_UI_TRANSLATIONS[selectedLanguage]?.[text] || text;
+=======
+>>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
 
   // Sync selectedLanguage -> dictationLanguage & localStorage
   useEffect(() => {
@@ -648,9 +651,13 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
       if (!symptoms.trim()) setSymptoms(description);
       setReasonSummaryMessage('Visit reason filled in. Review it before continuing.');
     } catch (error) {
+<<<<<<< HEAD
       setReasonSummaryMessage(selectedLanguage === 'en'
         ? (error.message || 'Could not summarize the description.')
         : 'Visit reason translation is unavailable. Please try again or enter the reason in English.');
+=======
+      setReasonSummaryMessage(error.message || 'Could not summarize the description.');
+>>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
     } finally {
       setSummarizingReason(false);
     }
@@ -732,12 +739,20 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
             <div style={{ fontWeight: 800, fontSize: '1rem', color: '#0f172a' }}>
               {selectedLanguage === 'hi' ? 'मरीज सेवा एवं चेक-इन' :
                selectedLanguage === 'kn' ? 'ರೋಗಿ ಸೇವೆ ಮತ್ತು ಚೆಕ್-ಇನ್' :
+<<<<<<< HEAD
                tr('Patient OPD Check-In')}
+=======
+               'Patient OPD Check-In'}
+>>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
             </div>
             <div style={{ fontSize: '0.78rem', color: '#64748b' }}>
               {selectedLanguage === 'hi' ? 'स्मार्ट क्लिनिकल चैटबॉट और रिपोर्ट विश्लेषण' :
                selectedLanguage === 'kn' ? 'ಸ್ಮಾರ್ಟ್ ಕ್ಲಿನಿಕಲ್ ಚಾಟ್‌ಬಾಟ್ ಮತ್ತು ವರದಿ ವಿಶ್ಲೇಷಣೆ' :
+<<<<<<< HEAD
                tr('Smart Clinical Chatbot & Report Analysis')}
+=======
+               'Smart Clinical Chatbot & Report Analysis'}
+>>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
             </div>
           </div>
         </div>
@@ -745,7 +760,11 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
         {/* Top-Right Language Selector (English / Hindi / Kannada) */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <span style={{ fontSize: '0.82rem', fontWeight: 700, color: '#334155' }}>
+<<<<<<< HEAD
             {tr('🌐 Language:')}
+=======
+            🌐 Language:
+>>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
           </span>
           <select
             id="top-patient-language-selector"
@@ -1261,7 +1280,11 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
         <div className="card">
           <div className="card-title" style={{ position: 'relative' }}>
             <ClipboardList size={20} style={{ color: '#2563eb' }} />
+<<<<<<< HEAD
             <span>{tr('Step 2: Clinical Intake Questionnaire')}</span>
+=======
+            <span>Step 2: Clinical Intake Questionnaire</span>
+>>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
             {/* Language selector — top-right of card header */}
             <select
               value={selectedLanguage}
@@ -1339,9 +1362,19 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
                 <CheckCircle2 size={18} color="#16a34a" />
                 <span>
                   <strong>
+<<<<<<< HEAD
                   {selectedLanguage === 'hi' ? 'आपकी जानकारी सहेज ली गई है।' : selectedLanguage === 'kn' ? 'ನಿಮ್ಮ ಮಾಹಿತಿ ಉಳಿಸಲಾಗಿದೆ.' : 'Your responses have been saved.'}
                   </strong>{' '}
                   {selectedLanguage === 'hi' ? 'रिपोर्ट अपलोड करने के लिए अगला बटन दबाएँ।' : selectedLanguage === 'kn' ? 'ವರದಿ ಅಪ್‌ಲೋಡ್ ಮಾಡಲು ಮುಂದೆ ಕ್ಲಿಕ್ ಮಾಡಿ.' : 'Click Next to upload your reports.'}
+=======
+                    {selectedLanguage === 'hi' ? 'आपकी जानकारी सहेज ली गई है।' :
+                     selectedLanguage === 'kn' ? 'ನಿಮ್ಮ ಮಾಹಿತಿ ಉಳಿಸಲಾಗಿದೆ.' :
+                     'Your responses have been saved.'}
+                  </strong>{' '}
+                  {selectedLanguage === 'hi' ? 'रिपोर्ट अपलोड करने के लिए अगला क्लिक करें।' :
+                   selectedLanguage === 'kn' ? 'ವರದಿ ಅಪ್‌ಲೋಡ್ ಮಾಡಲು ಮುಂದೆ ಕ್ಲಿಕ್ ಮಾಡಿ.' :
+                   'Click Next to upload your reports.'}
+>>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
                 </span>
               </div>
               <div style={{ display: 'flex', gap: 12, justifyContent: 'flex-end' }}>
@@ -1363,7 +1396,11 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
           {intakeMode === 'form' && (
             <form onSubmit={handleSaveIntake}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+<<<<<<< HEAD
                 <span style={{ fontSize: '0.88rem', color: '#64748b' }}>{tr('Standard Intake Form')}</span>
+=======
+                <span style={{ fontSize: '0.88rem', color: '#64748b' }}>Standard Intake Form</span>
+>>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
                 <button
                   type="button"
                   onClick={() => setIntakeMode('chat')}
@@ -1375,22 +1412,38 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
                   }}
                 >
                   <MessageCircle size={14} />
+<<<<<<< HEAD
                   <span>{tr('Switch to Chatbot')}</span>
                 </button>
               </div>
             <div className="form-group">
               <label className="form-label" htmlFor="visit-description">{tr('Describe why you came to the hospital')}</label>
+=======
+                  <span>Switch to Chatbot</span>
+                </button>
+              </div>
+            <div className="form-group">
+              <label className="form-label" htmlFor="visit-description">Describe why you came to the hospital</label>
+>>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
               <textarea
                 id="visit-description"
                 className="form-textarea"
                 rows={3}
+<<<<<<< HEAD
                 placeholder={tr('Type or speak in your preferred language.')}
+=======
+                placeholder="Type or speak in your preferred language."
+>>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
                 value={symptoms}
                 readOnly={summarizingReason}
                 onChange={(e) => setSymptoms(e.target.value)}
               />
               <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
+<<<<<<< HEAD
                 <label htmlFor="dictation-language">{tr('Microphone language')}</label>
+=======
+                <label htmlFor="dictation-language">Microphone language</label>
+>>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
                 <select id="dictation-language" value={dictationLanguage}
                   onChange={(event) => setDictationLanguage(event.target.value)}>
                   <option value="en-IN" lang="en">English</option>
@@ -1401,11 +1454,16 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
                 <DictationButton language={dictationLanguage} disabled={summarizingReason} onTranscript={(text) =>
                   setSymptoms((previous) => [previous.trim(), text.trim()].filter(Boolean).join(' '))} />
               </div>
+<<<<<<< HEAD
               <small>{tr('Your browser may use an online speech service. Review the text before continuing.')}</small>
+=======
+              <small>Your browser may use an online speech service. Review the text before continuing.</small>
+>>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
               <div style={{ marginTop: 8 }}>
                 <button type="button" className="btn-primary"
                   disabled={summarizingReason || !(symptoms.trim() || reason.trim()) || !visit?.visit_id || !patientToken}
                   onClick={summarizeReason}>
+<<<<<<< HEAD
                   {summarizingReason ? tr('Creating summary…') : tr('Fill in English visit reason')}
                 </button>
               </div>
@@ -1414,23 +1472,47 @@ export default function PatientIntake({ activeStep = 1, onStepChange = () => {} 
 
             <div className="form-group">
               <label className="form-label" htmlFor="visit-reason">{tr('Reason for your hospital visit (English) *')}</label>
+=======
+                  {summarizingReason ? 'Creating summary?' : 'Fill in English visit reason'}
+                </button>
+              </div>
+              <small>This sends your description to Google Gemini to create the English summary.</small>
+            </div>
+
+            <div className="form-group">
+              <label className="form-label" htmlFor="visit-reason">Reason for your hospital visit (English) *</label>
+>>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
               <input
                 id="visit-reason"
                 type="text"
                 className="form-input"
+<<<<<<< HEAD
                 placeholder={tr('Use the summary button above or enter a short reason here.')}
+=======
+                placeholder="Use the summary button above or enter a short reason here."
+>>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
                 value={reason}
                 readOnly={summarizingReason}
                 onChange={(e) => setReason(e.target.value)}
                 maxLength={600}
                 required
               />
+<<<<<<< HEAD
               {reasonSummaryMessage && <p role="status">{tr(reasonSummaryMessage)}</p>}
+=======
+              {reasonSummaryMessage && <p role="status">{reasonSummaryMessage}</p>}
+>>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
             </div>
 
             <details className="form-group" open>
               <summary>
+<<<<<<< HEAD
                 {tr('Optional follow-up questions')}
+=======
+                {selectedLanguage === 'hi' ? 'वैकल्पिक अनुवर्ती प्रश्न (Follow-up questions)' :
+                 selectedLanguage === 'kn' ? 'ಐಚ್ಛಿಕ ಅನುಸರಣಾ ಪ್ರಶ್ನೆಗಳು (Follow-up questions)' :
+                 'Optional follow-up questions'}
+>>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
               </summary>
               <GuidedIntake
                 reason={reason || symptoms}

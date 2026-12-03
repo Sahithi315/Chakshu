@@ -11,8 +11,11 @@ streamlit>=1.30.0
 openpyxl>=3.1.0
 supabase>=2.33.0,<3.0
 python-dotenv>=1.0.1,<2.0
+<<<<<<< HEAD
 starlette>=0.37.0,<2.0
 uvicorn>=0.30.0,<1.0
 python-multipart>=0.0.9,<1.0
+=======
+>>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
 pandas>=2.2,<3
 psycopg[binary]>=3.2,<4

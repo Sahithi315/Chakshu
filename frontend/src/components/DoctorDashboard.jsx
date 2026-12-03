@@ -11,8 +11,14 @@ const orderedActiveQueue = queue => [...queue]
     if (timeOrder !== 0) return timeOrder;
     const leftToken = Number(String(left.token_number || '').replace(/\D/g, '')) || Number.MAX_SAFE_INTEGER;
     const rightToken = Number(String(right.token_number || '').replace(/\D/g, '')) || Number.MAX_SAFE_INTEGER;
+<<<<<<< HEAD
     return rightToken - leftToken;
   });
+=======
+    return leftToken - rightToken;
+  })
+  .slice(0, 4);
+>>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
 
 export default function DoctorDashboard({ onOpenPatientRecords, apiFetch = fetch }) {
   const [visits, setVisits] = useState([]);
@@ -314,7 +320,11 @@ export default function DoctorDashboard({ onOpenPatientRecords, apiFetch = fetch
 
   useEffect(() => {
     fetchVisits();
+<<<<<<< HEAD
     const timer = window.setInterval(fetchVisits, 5_000);
+=======
+    const timer = window.setInterval(fetchVisits, 60_000);
+>>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
     return () => window.clearInterval(timer);
   }, []);
 
@@ -616,7 +626,11 @@ export default function DoctorDashboard({ onOpenPatientRecords, apiFetch = fetch
               <button type="button" className="btn-secondary" onClick={() => setDetailRetry(value => value + 1)}>Retry</button>
             </div>
           ) : (
+<<<<<<< HEAD
           <SummaryCard summary={visitData.summary} patient={patient} visit={visitData} symptomExtraction={visitData.symptom_extraction} apiFetch={apiFetch} />
+=======
+          <SummaryCard summary={visitData.summary} patient={patient} visit={visitData} symptomExtraction={visitData.symptom_extraction} />
+>>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
           )}
         <div className="doctor-layout-grid">
           {/* LEFT / CENTER COLUMN */}

@@ -1,10 +1,15 @@
 """Gemini answers to fixed questions about the Chakshu workflow."""
 
 import json
+<<<<<<< HEAD
 import time
 import os
 from urllib.parse import quote
 from urllib.error import HTTPError
+=======
+import os
+from urllib.parse import quote
+>>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
 from urllib.request import Request, urlopen
 
 from dotenv import dotenv_values
@@ -43,6 +48,7 @@ def gemini_text(prompt, *, generation_config=None):
         data=json.dumps(payload).encode(),
         headers={"Content-Type": "application/json", "x-goog-api-key": key},
     )
+<<<<<<< HEAD
     for attempt in range(2):
         try:
             with urlopen(request, timeout=12) as response:
@@ -52,6 +58,10 @@ def gemini_text(prompt, *, generation_config=None):
             if error.code not in {429, 500, 502, 503, 504} or attempt == 1:
                 raise
             time.sleep(0.5)
+=======
+    with urlopen(request, timeout=12) as response:
+        data = json.load(response)
+>>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
     candidates = data.get("candidates") or []
     parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
     answer = " ".join(part.get("text", "") for part in parts if not part.get("thought")).strip()

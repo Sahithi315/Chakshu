@@ -50,10 +50,16 @@ from src.services.doctor_service import (
 )
 from src.services.prescription_safety_service import check_prescription_safety
 from src.services.workflow_chat import TOPICS, workflow_answer
+<<<<<<< HEAD
 from src.services.clinical_text import clean_clinical_entry
 from src.services.intake_questions import (
     MAX_ANSWER_LENGTH, MAX_DESCRIPTION_LENGTH, MAX_FOLLOWUPS, QUESTIONS,
     next_question, summarize_visit_reason, translate_patient_text,
+=======
+from src.services.intake_questions import (
+    MAX_ANSWER_LENGTH, MAX_DESCRIPTION_LENGTH, MAX_FOLLOWUPS, QUESTIONS,
+    next_question, summarize_visit_reason,
+>>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
 )
 from src.services.auth_service import (
     authenticate_staff, create_staff_session, create_patient_session,
@@ -382,6 +388,7 @@ async def visit_reason_endpoint(request):
     return JSONResponse({"reason": reason})
 
 
+<<<<<<< HEAD
 async def translate_patient_text_endpoint(request):
     """Translate patient-reported text on demand for an authenticated clinician."""
     identity, error = require_staff(request, "doctor")
@@ -402,6 +409,8 @@ async def translate_patient_text_endpoint(request):
     return JSONResponse({"translation": translation, "language": "en"})
 
 
+=======
+>>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
 async def intake_question_endpoint(request):
     """Select a follow-up for the patient's current encounter."""
     try:
@@ -1049,7 +1058,10 @@ routes = [
     Route("/api/patients/{patient_id}", get_patient, methods=["GET"]),
     Route("/api/intake", save_intake_endpoint, methods=["POST"]),
     Route("/api/intake/visit-reason", visit_reason_endpoint, methods=["POST"]),
+<<<<<<< HEAD
     Route("/api/doctor/translate-patient-text", translate_patient_text_endpoint, methods=["POST"]),
+=======
+>>>>>>> 7a841058e60fc6de36bb3d14ea0c518d9c5049f0
     Route("/api/intake/question", intake_question_endpoint, methods=["POST"]),
     Route("/api/vitals", save_vitals_endpoint, methods=["POST"]),
     Route("/api/reports/upload", upload_report_endpoint, methods=["POST"]),
